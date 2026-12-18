@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "skins": [
+    {
+      "id": "analog-minimal",
+      "name": "Analog minimal",
+      "path": "skins/analog-minimal",
+      "w": 240,
+      "h": 240,
+      "tags": [
+        "clock",
+        "analog",
+        "dark"
+      ]
+    },
+    {
+      "id": "big-time",
+      "name": "Big time",
+      "path": "skins/big-time",
+      "w": 420,
+      "h": 200,
+      "tags": [
+        "clock",
+        "text",
+        "dark"
+      ]
+    },
+    {
+      "id": "pill-clock",
+      "name": "Pill clock",
+      "path": "skins/pill-clock",
+      "w": 300,
+      "h": 96,
+      "tags": [
+        "clock",
+        "pill",
+        "dark"
+      ]
+    }
+  ]
+}

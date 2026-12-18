@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "analog-minimal",
+  "name": "Analog minimal",
+  "author": "HordSky",
+  "license": "MIT",
+  "tags": [
+    "clock",
+    "analog",
+    "dark"
+  ],
+  "w": 240,
+  "h": 240,
+  "elements": [
+    {
+      "t": "circle",
+      "cx": 120,
+      "cy": 120,
+      "r": 116,
+      "fill": "#0B0B0DE6",
+      "stroke": "#FFFFFF1F",
+      "sw": 2
+    },
+    {
+      "t": "ticks",
+      "cx": 120,
+      "cy": 120,
+      "r1": 98,
+      "r2": 108,
+      "count": 12,
+      "width": 3,
+      "color": "#A29D92"
+    },
+    {
+      "t": "hand",
+      "cx": 120,
+      "cy": 120,
+      "len": 56,
+      "width": 8,
+      "color": "#F4F1EA",
+      "of": "hour"
+    },
+    {
+      "t": "hand",
+      "cx": 120,
+      "cy": 120,
+      "len": 84,
+      "width": 5,
+      "color": "#F4F1EA",
+      "of": "minute"
+    },
+    {
+      "t": "hand",
+      "cx": 120,
+      "cy": 120,
+      "len": 92,
+      "width": 2,
+      "color": "#FFD27A",
+      "of": "second",
+      "tail": 18
+    },
+    {
+      "t": "circle",
+      "cx": 120,
+      "cy": 120,
+      "r": 6,
+      "fill": "#FFD27A"
+    }
+  ]
+}

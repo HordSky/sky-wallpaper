@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "id": "big-time",
+  "name": "Big time",
+  "author": "HordSky",
+  "license": "MIT",
+  "tags": [
+    "clock",
+    "text",
+    "dark"
+  ],
+  "w": 420,
+  "h": 200,
+  "elements": [
+    {
+      "t": "text",
+      "x": 213,
+      "y": 95,
+      "size": 120,
+      "weight": 700,
+      "color": "#00000088",
+      "align": "center",
+      "text": "{HH}:{mm}"
+    },
+    {
+      "t": "text",
+      "x": 210,
+      "y": 92,
+      "size": 120,
+      "weight": 700,
+      "color": "#F4F1EA",
+      "align": "center",
+      "text": "{HH}:{mm}"
+    },
+    {
+      "t": "text",
+      "x": 212,
+      "y": 170,
+      "size": 26,
+      "weight": 400,
+      "color": "#00000088",
+      "align": "center",
+      "text": "{dow}, {dd} tháng {MM}"
+    },
+    {
+      "t": "text",
+      "x": 210,
+      "y": 168,
+      "size": 26,
+      "weight": 400,
+      "color": "#FFD27A",
+      "align": "center",
+      "text": "{dow}, {dd} tháng {MM}"
+    }
+  ]
+}
