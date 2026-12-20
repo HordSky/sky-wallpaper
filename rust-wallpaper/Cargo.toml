@@ -1,0 +1,67 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rwp-common",
+    "crates/rwp-compiler",
+    "crates/rwp-player",
+    "crates/rwp-studio",
+    "crates/rwp-spike",
+    "crates/rwp-nv12test",
+    "crates/rwp-h264",
+    "crates/rwp-hevc",
+    "crates/rwp-dxvatest",
+    "crates/rwp-pack",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = "0.62"
+rwp-common = { path = "crates/rwp-common" }
+rwp-compiler = { path = "crates/rwp-compiler" }
+rwp-h264 = { path = "crates/rwp-h264" }
+rwp-hevc = { path = "crates/rwp-hevc" }
+
+# ---------------------------------------------------------------------------
+# Release: ưu tiên kích thước nhỏ + ít RAM cho rwp-player. Các crate cần tốc độ
+# (bộ nén BC1, giao diện egui và thư viện bên thứ ba) được ghi đè lên opt-level 3.
+# ---------------------------------------------------------------------------
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package."*"]
+opt-level = 3
+
+[profile.release.package.rwp-common]
+opt-level = 3
+
+[profile.release.package.rwp-player]
+opt-level = 2
+
+[profile.release.package.rwp-compiler]
+opt-level = 3
+
+[profile.release.package.rwp-studio]
+opt-level = 3
+
+[profile.release.package.rwp-dxvatest]
+opt-level = 3
+
+[profile.release.package.rwp-h264]
+opt-level = 3
+
+[profile.release.package.rwp-hevc]
+opt-level = 3
+
+[profile.release.package.rwp-pack]
+opt-level = 3

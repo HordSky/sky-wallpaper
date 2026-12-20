@@ -1,0 +1,11 @@
+[package]
+name = "rwp-skin"
+description = "Mô hình JSON động, bộ chuyển .ini Rainmeter và bộ đánh giá biểu thức thời gian thực cho widget"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

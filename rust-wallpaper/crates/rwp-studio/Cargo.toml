@@ -1,0 +1,33 @@
+[package]
+name = "rwp-studio"
+description = "Giao diện quản lý Nền Động (egui/eframe) – đóng cửa sổ là thoát hẳn về 0 MB RAM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rwp-common.workspace = true
+rwp-compiler.workspace = true
+eframe = { version = "0", default-features = false, features = ["glow", "default_fonts"] }
+rfd = "0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Foundation",
+    "Storage",
+    "Storage_Streams",
+    "System_UserProfile",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3"

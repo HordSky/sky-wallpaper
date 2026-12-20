@@ -1,0 +1,12 @@
+[package]
+name = "rwp-pack"
+description = "Công cụ dòng lệnh: video -> .rwp v2 (H.264) / v3 (H.265), và kiểm tra tệp .rwp v2/v3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rwp-common.workspace = true
+rwp-compiler.workspace = true
+rwp-hevc.workspace = true

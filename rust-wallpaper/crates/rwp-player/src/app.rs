@@ -1,0 +1,790 @@
+//! Trạng thái và vòng đời của daemon: Playing / Hard Pause / Manual Pause / Idle.
+
+use crate::cpu::call;
+use crate::desktop::{self, Target};
+use crate::gfx::{Gfx, GfxError};
+use crate::measure::{self, Mem, Metrics};
+use crate::pacing;
+use crate::reader::FrameReader;
+use crate::util::{log, ms_to_qpc, qpc_freq, qpc_now, qpc_to_100ns};
+use crate::video::{Video, VideoGfx};
+use crate::{tray, watch};
+use rwp_common::v2::{self, Kind};
+use rwp_common::{AppSettings, IpcCommand, IpcResponse, PlayerState, StatusInfo};
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Memory::{SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS};
+use windows::Win32::System::Threading::{
+    CreateWaitableTimerExW, GetCurrentProcess, GetCurrentProcessId, SetWaitableTimer,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const WM_APP_IPC: u32 = WM_APP + 1;
+pub const WM_TRAY: u32 = WM_APP + 2;
+
+pub static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// Sự kiện từ WndProc, được xử lý NGOÀI WndProc (tránh gọi lồng nhau).
+pub enum Event {
+    TrayDoubleClick,
+    TrayMenu(POINT),
+    TaskbarCreated,
+    DisplayChanged,
+}
+
+static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+static HAS_EVENTS: AtomicBool = AtomicBool::new(false);
+
+fn push_event(e: Event) {
+    if let Ok(mut v) = EVENTS.lock() {
+        v.push(e);
+        HAS_EVENTS.store(true, Ordering::Release);
+    }
+}
+
+pub unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_TRAY => {
+            match (lparam.0 as u32) & 0xFFFF {
+                WM_LBUTTONDBLCLK => push_event(Event::TrayDoubleClick),
+                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    push_event(Event::TrayMenu(pt));
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            push_event(Event::DisplayChanged);
+            LRESULT(0)
+        }
+        WM_APP_IPC => LRESULT(0),
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            push_event(Event::TaskbarCreated);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct PmcEx2 {
+    cb: u32,
+    page_fault_count: u32,
+    peak_working_set: usize,
+    working_set: usize,
+    quota_peak_paged: usize,
+    quota_paged: usize,
+    quota_peak_nonpaged: usize,
+    quota_nonpaged: usize,
+    pagefile: usize,
+    peak_pagefile: usize,
+    private_usage: usize,
+    private_working_set: usize,
+    shared_commit: u64,
+}
+
+/// Bộ nhớ của tiến trình: Private Working Set (cột "Bộ nhớ" của Task Manager),
+/// Working Set tổng, và Commit (PrivateUsage).
+pub fn memory_counters() -> Mem {
+    unsafe {
+        let mut c = PmcEx2 { cb: std::mem::size_of::<PmcEx2>() as u32, ..Default::default() };
+        if GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut PmcEx2 as *mut PROCESS_MEMORY_COUNTERS, c.cb).is_ok()
+            && c.private_working_set != 0
+        {
+            return Mem {
+                private_ws: c.private_working_set as u64,
+                working_set: c.working_set as u64,
+                commit: c.private_usage as u64,
+            };
+        }
+        let mut p = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+        if GetProcessMemoryInfo(GetCurrentProcess(), &mut p, p.cb).is_ok() {
+            return Mem {
+                private_ws: p.WorkingSetSize as u64,
+                working_set: p.WorkingSetSize as u64,
+                commit: p.PagefileUsage as u64,
+            };
+        }
+        Mem { private_ws: 0, working_set: 0, commit: 0 }
+    }
+}
+
+/// Private Working Set của tiến trình (giá trị Task Manager hiển thị ở cột "Bộ nhớ").
+pub fn private_working_set() -> u64 {
+    memory_counters().private_ws
+}
+
+/// Thu nhỏ Working Set về mức tối thiểu.
+pub fn trim_memory() {
+    if measure::options().no_trim {
+        return; // chế độ đo bộ nhớ thật: không để trim che số liệu
+    }
+    unsafe {
+        let p = GetCurrentProcess();
+        let _ = EmptyWorkingSet(p);
+        let _ = SetProcessWorkingSetSizeEx(p, usize::MAX, usize::MAX, SETPROCESSWORKINGSETSIZEEX_FLAGS(0));
+    }
+}
+
+/// Thông tin của hình nền đang nạp, dùng chung cho BC1 (v1) và H.264 (v2).
+#[derive(Clone, Copy)]
+struct Info {
+    fps: u32,
+    frame_count: u32,
+    codec: &'static str,
+}
+
+pub struct App {
+    pub main_hwnd: HWND,
+    pub timer: HANDLE,
+    pub quit: bool,
+    icon: HICON,
+    settings: AppSettings,
+    wallpaper: Option<PathBuf>,
+    reader: Option<FrameReader>,
+    /// Hình nền v2 (H.264): nguồn khung + trạng thái giải mã, và phần GPU tương ứng.
+    video: Option<Video>,
+    vgfx: Option<VideoGfx>,
+    info: Option<Info>,
+    window: Option<HWND>,
+    gfx: Option<Gfx>,
+    state: PlayerState,
+    manual_pause: bool,
+    elapsed_100ns: i64,
+    last_tick: i64,
+    last_frame: Option<u32>,
+    /// Mốc gốc của lưới thời gian; các khe là `origin + n × chu kỳ`.
+    origin: i64,
+    next_deadline: i64,
+    next_watch: i64,
+    next_trim: i64,
+    retry_at: i64,
+    last_error: Option<String>,
+    use_dcomp: bool,
+    own_pid: u32,
+    metrics: Option<Metrics>,
+}
+
+fn dcomp_disabled() -> bool {
+    std::env::args().any(|a| a == "--no-dcomp")
+        || std::env::var_os("RWP_NO_DCOMP").is_some()
+        || rwp_common::paths::data_dir().join("no-dcomp").exists()
+}
+
+impl App {
+    pub fn new(main_hwnd: HWND, icon: HICON) -> App {
+        // Timer độ phân giải cao; nếu hệ thống từ chối thì dùng timer thường (trước đây
+        // thất bại sẽ cho handle rỗng và vòng lặp không bao giờ được đánh thức).
+        let (timer, high_res) = unsafe {
+            match CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, 0x1F0003) {
+                Ok(h) => (h, true),
+                Err(_) => (CreateWaitableTimerExW(None, None, 0, 0x1F0003).unwrap_or_default(), false),
+            }
+        };
+        let opts = measure::options();
+        if opts.measure || !high_res {
+            log(&format!(
+                "Timer: {} | tùy chọn: {opts:?}",
+                if high_res { "độ phân giải cao" } else { "thường (KHÔNG có độ phân giải cao)" }
+            ));
+        }
+        let now = qpc_now();
+        let use_dcomp = !dcomp_disabled();
+        if !use_dcomp {
+            log("Chế độ swapchain HWND (đã tắt DirectComposition)");
+        }
+        App {
+            main_hwnd,
+            timer,
+            quit: false,
+            icon,
+            settings: AppSettings::load(),
+            wallpaper: None,
+            reader: None,
+            video: None,
+            vgfx: None,
+            info: None,
+            window: None,
+            gfx: None,
+            state: PlayerState::Idle,
+            manual_pause: false,
+            elapsed_100ns: 0,
+            last_tick: now,
+            last_frame: None,
+            origin: now,
+            next_deadline: now,
+            next_watch: now,
+            next_trim: now + ms_to_qpc(30_000),
+            retry_at: 0,
+            last_error: None,
+            use_dcomp,
+            own_pid: unsafe { GetCurrentProcessId() },
+            metrics: opts.measure.then(|| {
+                let mut m = Metrics::new(now);
+                m.prime();
+                m
+            }),
+        }
+    }
+
+    /// Nạp hình nền đã lưu trong settings.json (khi khởi động).
+    pub fn startup_load(&mut self) {
+        if let Some(p) = self.settings.current_wallpaper.clone() {
+            if let Err(e) = self.load_wallpaper(Path::new(&p)) {
+                log(&format!("Không nạp được hình nền đã lưu: {e}"));
+            }
+        }
+        self.rearm();
+        trim_memory();
+    }
+
+    // ---------------------------------------------------------------- trạng thái
+
+    fn desired_state(&self) -> PlayerState {
+        if self.wallpaper.is_none() {
+            PlayerState::Idle
+        } else if self.manual_pause {
+            PlayerState::ManualPause
+        } else if let Some(r) = watch::decide(&self.settings, self.own_pid, desktop::primary_monitor()) {
+            PlayerState::HardPause(r)
+        } else {
+            PlayerState::Playing
+        }
+    }
+
+    /// Đưa trạng thái thực về trạng thái mong muốn.
+    fn sync_state(&mut self) {
+        let want = self.desired_state();
+        let now = qpc_now();
+        match want {
+            PlayerState::Playing => {
+                if self.state == PlayerState::Playing && self.has_surface() {
+                    return;
+                }
+                if self.has_surface() {
+                    self.state = PlayerState::Playing;
+                    self.last_error = None;
+                    log("Trạng thái: tiếp tục phát (từ khung đang giữ)");
+                    self.reset_clock();
+                    return;
+                }
+                if now < self.retry_at {
+                    return;
+                }
+                match self.start_playing() {
+                    Ok(()) => {
+                        self.state = PlayerState::Playing;
+                        self.last_error = None;
+                        log("Trạng thái: đang phát");
+                        trim_memory();
+                    }
+                    Err(e) => {
+                        // Chỉ ghi khi lỗi đổi, tránh spam log mỗi 3 giây.
+                        if self.last_error.as_deref() != Some(e.as_str()) {
+                            log(&format!("Không bắt đầu phát được: {e} (sẽ thử lại mỗi 3 giây)"));
+                        }
+                        self.last_error = Some(e);
+                        self.stop_surface();
+                        self.state = PlayerState::Idle;
+                        self.retry_at = now + ms_to_qpc(3000);
+                    }
+                }
+            }
+            other => {
+                if other == self.state {
+                    return;
+                }
+                if other == PlayerState::Idle {
+                    self.stop_surface();
+                    log(&format!("Trạng thái: {other:?} (đã nhả GPU + file handle)"));
+                } else {
+                    // HardPause / ManualPause: giữ nguyên khung hình hiện tại trên desktop,
+                    // dừng vòng vẽ để CPU về ~0% và tiếp tục ngay khi hết tạm dừng.
+                    log(&format!("Trạng thái: {other:?} (giữ khung hình hiện tại)"));
+                }
+                self.state = other;
+                trim_memory();
+            }
+        }
+        self.reset_clock();
+    }
+
+    fn reset_clock(&mut self) {
+        let now = qpc_now();
+        self.last_tick = now;
+        self.origin = now;
+        self.next_deadline = now + self.interval_qpc();
+        self.rearm();
+    }
+
+    /// Nhả toàn bộ tài nguyên GPU + file handle và ẩn cửa sổ nền.
+    fn stop_surface(&mut self) {
+        if let Some(w) = self.window {
+            unsafe {
+                let _ = ShowWindow(w, SW_HIDE);
+            }
+        }
+        self.gfx = None; // hủy swapchain, texture, device, DirectComposition
+        self.vgfx = None; // v2: hủy decode swapchain, decoder, texture NV12, device
+        self.reader = None; // đóng handle file + giải phóng vùng đệm 4 KB-aligned
+        self.video = None; // v2: đóng file + bộ đệm đọc + trạng thái giải mã
+        self.last_frame = None;
+        if let Some(m) = self.metrics.as_mut() {
+            m.forget_position();
+        }
+    }
+
+    fn has_surface(&self) -> bool {
+        self.gfx.is_some() || self.vgfx.is_some()
+    }
+
+    /// Hủy phần GPU nhưng giữ hình nền (mất thiết bị, đổi màn hình).
+    fn drop_gfx(&mut self) {
+        if let Some(w) = self.window {
+            unsafe {
+                let _ = ShowWindow(w, SW_HIDE);
+            }
+        }
+        self.gfx = None;
+        self.vgfx = None;
+        self.video = None; // trạng thái giải mã gắn với decoder cũ nên phải bỏ; nạp lại khi bắt đầu phát
+    }
+
+    fn ensure_window(&mut self) -> Result<(HWND, i32, i32, desktop::Layout), String> {
+        let rect = desktop::primary_rect();
+        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+        let valid = self.window.map(|h| unsafe { IsWindow(Some(h)).as_bool() }).unwrap_or(false);
+        let hwnd = if valid {
+            self.window.unwrap()
+        } else {
+            let h = desktop::create_window(w, h)?;
+            self.window = Some(h);
+            h
+        };
+        let target: Target = desktop::find_target()?;
+        desktop::attach(hwnd, &target, rect)?;
+        Ok((hwnd, w, h, target.layout))
+    }
+
+    fn start_playing(&mut self) -> Result<(), String> {
+        let path = self.wallpaper.clone().ok_or("chưa có hình nền")?;
+        if matches!(v2::detect(&path).map_err(|e| e.to_string())?, Kind::V2H264 | Kind::V3Hevc) {
+            return self.start_playing_v2(&path);
+        }
+        if self.reader.is_none() {
+            self.reader = Some(FrameReader::open(&path)?);
+        }
+        let header = self.reader.as_ref().unwrap().header;
+        let (hwnd, w, h, layout) = self.ensure_window()?;
+        let gfx = Gfx::new(hwnd, w as u32, h as u32, header.width, header.height, self.use_dcomp)?;
+        log(&format!("Bề mặt sẵn sàng: kiểu desktop {layout:?}, {}", gfx.description));
+        self.gfx = Some(gfx);
+        self.last_frame = None;
+        self.render_current().map_err(|e| match e {
+            GfxError::DeviceLost => "thiết bị đồ họa bị mất".to_string(),
+            GfxError::Other(s) => s,
+        })?;
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        }
+        Ok(())
+    }
+
+    fn start_playing_v2(&mut self, path: &Path) -> Result<(), String> {
+        if !self.use_dcomp {
+            return Err("hình nền H.264 cần DirectComposition (đang tắt bằng --no-dcomp)".into());
+        }
+        if self.video.is_none() {
+            self.video = Some(Video::open(path)?);
+        }
+        let (vw, vh, cw, ch, is_hevc) = {
+            let v = self.video.as_ref().unwrap();
+            (v.width, v.height, v.coded_w, v.coded_h, v.is_hevc())
+        };
+        let (hwnd, w, h, layout) = self.ensure_window()?;
+        let mut vg = VideoGfx::new(cw, ch, is_hevc)?;
+        // Đúng thứ tự đã kiểm chứng ở rwp-dxvatest: giải mã khung đầu, rồi mới tạo swapchain và hiện.
+        let idx = self.frame_index();
+        let surface = vg.advance(self.video.as_mut().unwrap(), idx)?;
+        vg.bind(hwnd, w as u32, h as u32, vw, vh)?;
+        log(&format!("Bề mặt sẵn sàng: kiểu desktop {layout:?}, {}", vg.description));
+        match vg.present(surface) {
+            Ok(_) => {}
+            Err(GfxError::DeviceLost) => return Err("thiết bị đồ họa bị mất".into()),
+            Err(GfxError::Other(s)) => return Err(s),
+        }
+        self.video.as_mut().unwrap().mark_shown(surface);
+        self.vgfx = Some(vg);
+        self.last_frame = Some(idx);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        }
+        Ok(())
+    }
+
+    fn frame_index(&self) -> u32 {
+        let i = self.info.unwrap_or(Info { fps: 1, frame_count: 0, codec: "" });
+        pacing::frame_index(self.elapsed_100ns, i.fps, i.frame_count, !measure::options().old_pacing)
+    }
+
+    /// Giải mã (nếu cần) và hiện khung `idx` của hình nền v2.
+    fn render_v2(&mut self, idx: u32) -> Result<(), GfxError> {
+        let play_fps = self.settings.fps;
+        let (Some(video), Some(vg)) = (self.video.as_mut(), self.vgfx.as_mut()) else {
+            return Err(GfxError::Other("chưa khởi tạo".into()));
+        };
+        let (frame_count, file_fps) = (video.frame_count, video.fps);
+        let t0 = qpc_now();
+        let stamp = measure::stamp();
+        let surface = vg.advance(video, idx).map_err(GfxError::Other)?;
+        measure::record(call::ADVANCE, stamp);
+        let t1 = qpc_now();
+        let timing = vg.present(surface)?;
+        video.mark_shown(surface);
+        self.last_frame = Some(idx);
+        if let Some(m) = self.metrics.as_mut() {
+            let step = (file_fps / play_fps.min(file_fps).max(1)).max(1);
+            m.frame(idx, frame_count, step, t1 - t0, timing.submit, timing.present);
+        }
+        Ok(())
+    }
+
+    fn render_current(&mut self) -> Result<(), GfxError> {
+        let idx = self.frame_index();
+        if self.vgfx.is_some() {
+            return self.render_v2(idx);
+        }
+        let play_fps = self.settings.fps;
+        let (Some(reader), Some(gfx)) = (self.reader.as_mut(), self.gfx.as_ref()) else {
+            return Err(GfxError::Other("chưa khởi tạo".into()));
+        };
+        let (frame_count, file_fps) = (reader.header.frame_count, reader.header.fps);
+        let t0 = qpc_now();
+        let ptr: *const c_void = reader.read_frame(idx).map_err(GfxError::Other)?;
+        let t1 = qpc_now();
+        let timing = gfx.upload_and_present(ptr)?;
+        self.last_frame = Some(idx);
+        if let Some(m) = self.metrics.as_mut() {
+            let step = (file_fps / play_fps.min(file_fps).max(1)).max(1);
+            m.frame(idx, frame_count, step, t1 - t0, timing.submit, timing.present);
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- vòng lặp
+
+    fn interval_qpc(&self) -> i64 {
+        match (self.state, self.info) {
+            (PlayerState::Playing, Some(r)) => {
+                let fps = self.settings.fps.min(r.fps).max(1) as i64;
+                qpc_freq() / fps
+            }
+            _ => ms_to_qpc(400),
+        }
+    }
+
+    /// Chu kỳ dưới dạng phân số giây `(num, den)`: 1/fps khi phát, 400 ms khi không phát.
+    fn interval_ratio(&self) -> (i64, i64) {
+        match (self.state, self.info) {
+            (PlayerState::Playing, Some(r)) => (1, self.settings.fps.min(r.fps).max(1) as i64),
+            _ => (2, 5),
+        }
+    }
+
+    /// Đặt lại waitable timer tới `next_deadline`.
+    fn rearm(&mut self) {
+        self.rearm_at(qpc_now());
+    }
+
+    fn rearm_at(&mut self, now: i64) {
+        if self.next_deadline <= now && measure::options().old_pacing {
+            self.next_deadline = now + self.interval_qpc(); // cách cũ: cộng trọn một chu kỳ
+        }
+        // Mốc đã qua (cách mới): hẹn gần như tức thì, on_timer sẽ tự xếp lại vào khe kế tiếp.
+        let due = -(qpc_to_100ns(self.next_deadline - now).max(1));
+        unsafe {
+            let _ = SetWaitableTimer(self.timer, &due, 0, None, None, false);
+        }
+    }
+
+    pub fn on_timer(&mut self) {
+        let now = qpc_now();
+        let tick_stamp = measure::stamp();
+        let old_pacing = measure::options().old_pacing;
+        let interval = self.interval_qpc();
+        if let Some(m) = self.metrics.as_mut() {
+            m.tick((now - self.next_deadline).max(0));
+        }
+
+        if now >= self.next_watch {
+            self.next_watch = now + ms_to_qpc(400);
+            let t0 = qpc_now();
+            self.sync_state();
+            if let Some(m) = self.metrics.as_mut() {
+                m.watch.add(qpc_now() - t0);
+            }
+        }
+
+        if self.state == PlayerState::Playing && self.has_surface() {
+            let dt = (now - self.last_tick).clamp(0, ms_to_qpc(1000));
+            self.elapsed_100ns += qpc_to_100ns(dt);
+            self.last_tick = now;
+            if Some(self.frame_index()) == self.last_frame {
+                if let Some(m) = self.metrics.as_mut() {
+                    m.same_frame();
+                }
+            } else {
+                match self.render_current() {
+                    Ok(()) => {}
+                    Err(GfxError::DeviceLost) => {
+                        log("Thiết bị đồ họa bị mất/reset: khởi tạo lại");
+                        self.drop_gfx();
+                        self.state = PlayerState::Idle;
+                        self.retry_at = 0;
+                    }
+                    Err(GfxError::Other(e)) => {
+                        log(&format!("Lỗi khi vẽ khung: {e}"));
+                        self.stop_surface();
+                        self.state = PlayerState::Idle;
+                        self.retry_at = now + ms_to_qpc(3000);
+                    }
+                }
+            }
+        } else {
+            self.last_tick = now;
+        }
+
+        if now >= self.next_trim {
+            self.next_trim = now + ms_to_qpc(30_000);
+            trim_memory();
+        }
+
+        let after = qpc_now();
+        if old_pacing {
+            self.next_deadline += interval;
+            if self.next_deadline <= now {
+                self.next_deadline = now + interval;
+            }
+        } else {
+            // Khe kế tiếp trên lưới neo vào `origin`: không trôi, và nếu xử lý lố một chu kỳ
+            // thì bỏ khe đã lỡ thay vì kéo dài thêm cả một chu kỳ.
+            let (num, den) = self.interval_ratio();
+            self.next_deadline = pacing::next_slot_after(self.origin, after, qpc_freq(), num, den);
+        }
+        self.rearm_at(after);
+        measure::record(call::TICK, tick_stamp);
+
+        if self.metrics.as_ref().is_some_and(|m| m.due(after)) {
+            self.report_metrics(after);
+        }
+        let interval_now = self.interval_qpc();
+        if let Some(m) = self.metrics.as_mut() {
+            m.end_tick(after - now, interval_now);
+        }
+    }
+
+    fn report_metrics(&mut self, now: i64) {
+        let mem = memory_counters();
+        let gpu = self
+            .gfx
+            .as_ref()
+            .and_then(|g| g.video_memory())
+            .or_else(|| self.vgfx.as_ref().and_then(|g| g.video_memory()));
+        let file_fps = self.info.map(|i| i.fps).unwrap_or(0);
+        let play_fps = self.settings.fps.min(file_fps);
+        let (state, interval) = (self.state, self.interval_qpc());
+        if let Some(m) = self.metrics.as_mut() {
+            m.report(now, state, play_fps, file_fps, interval, &mem, gpu);
+        }
+    }
+
+    // ---------------------------------------------------------------- sự kiện & IPC
+
+    pub fn process_events(&mut self) {
+        if HAS_EVENTS.swap(false, Ordering::AcqRel) {
+            let events = match EVENTS.lock() {
+                Ok(mut v) => std::mem::take(&mut *v),
+                Err(_) => Vec::new(),
+            };
+            for e in events {
+                match e {
+                    Event::TrayDoubleClick => launch_studio(),
+                    Event::TrayMenu(pt) => {
+                        let paused = self.manual_pause;
+                        match tray::show_menu(self.main_hwnd, pt, paused) {
+                            tray::ID_OPEN => launch_studio(),
+                            tray::ID_PAUSE => {
+                                self.manual_pause = !self.manual_pause;
+                                self.sync_state();
+                            }
+                            tray::ID_EXIT => self.quit = true,
+                            _ => {}
+                        }
+                    }
+                    Event::TaskbarCreated => {
+                        log("Explorer khởi động lại: gắn lại tray và cửa sổ nền");
+                        tray::add(self.main_hwnd, self.icon);
+                        self.destroy_window();
+                        self.retry_at = 0;
+                        self.sync_state();
+                    }
+                    Event::DisplayChanged => {
+                        log("Độ phân giải/màn hình thay đổi: khởi tạo lại bề mặt");
+                        if self.has_surface() {
+                            self.drop_gfx();
+                            self.state = PlayerState::Idle;
+                            self.retry_at = 0;
+                            self.sync_state();
+                        }
+                    }
+                }
+            }
+        }
+
+        if crate::ipc_server::HAS_QUEUE.swap(false, Ordering::AcqRel) {
+            loop {
+                let item = ipc_pop();
+                let Some((cmd, tx)) = item else { break };
+                let resp = self.handle_ipc(cmd);
+                let _ = tx.send(resp);
+                if self.quit {
+                    std::thread::sleep(std::time::Duration::from_millis(150)); // để phản hồi kịp tới client
+                    break;
+                }
+            }
+        }
+    }
+
+    fn destroy_window(&mut self) {
+        self.stop_surface();
+        if let Some(w) = self.window.take() {
+            unsafe {
+                let _ = DestroyWindow(w);
+            }
+        }
+        self.state = PlayerState::Idle;
+    }
+
+    fn load_wallpaper(&mut self, path: &Path) -> Result<(), String> {
+        let kind = v2::detect(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (info, reader, video) = match kind {
+            Kind::V1Bc1 => {
+                let reader = FrameReader::open(path)?;
+                log(&format!(
+                    "Nạp {} (BC1 {}x{} @ {} fps, {} khung), đọc file: {}",
+                    path.display(),
+                    reader.header.width,
+                    reader.header.height,
+                    reader.header.fps,
+                    reader.header.frame_count,
+                    if measure::options().unbuffered { "KHÔNG đệm (NO_BUFFERING)" } else { "qua bộ đệm Windows" }
+                ));
+                (Info { fps: reader.header.fps, frame_count: reader.header.frame_count, codec: "BC1" }, Some(reader), None)
+            }
+            Kind::V2H264 | Kind::V3Hevc => {
+                let video = Video::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let codec = if video.is_hevc() { "H.265" } else { "H.264" };
+                log(&format!(
+                    "Nạp {} ({codec} {}x{} @ {} fps, {} khung), giải mã bằng GPU",
+                    path.display(),
+                    video.width,
+                    video.height,
+                    video.fps,
+                    video.frame_count
+                ));
+                (Info { fps: video.fps, frame_count: video.frame_count, codec }, None, Some(video))
+            }
+        };
+        self.stop_surface();
+        self.reader = reader;
+        self.video = video;
+        self.info = Some(info);
+        self.wallpaper = Some(path.to_path_buf());
+        self.elapsed_100ns = 0;
+        self.manual_pause = false;
+        self.state = PlayerState::Idle;
+        self.retry_at = 0;
+        self.last_error = None;
+        self.sync_state();
+        if self.state == PlayerState::Idle {
+            if let Some(e) = self.last_error.clone() {
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    fn unload(&mut self) {
+        self.stop_surface();
+        self.wallpaper = None;
+        self.info = None;
+        self.state = PlayerState::Idle;
+        self.elapsed_100ns = 0;
+        log("Đã dừng và nhả hình nền (StopAndUnload)");
+        trim_memory();
+        self.reset_clock();
+    }
+
+    fn handle_ipc(&mut self, cmd: IpcCommand) -> IpcResponse {
+        match cmd {
+            IpcCommand::LoadWallpaper { path } => match self.load_wallpaper(Path::new(&path)) {
+                Ok(()) => IpcResponse::Ok,
+                Err(message) => IpcResponse::Error { message },
+            },
+            IpcCommand::UpdateSettings { settings } => {
+                self.settings = settings.normalized();
+                self.sync_state();
+                self.reset_clock();
+                IpcResponse::Ok
+            }
+            IpcCommand::StopAndUnload => {
+                self.unload();
+                IpcResponse::Ok
+            }
+            IpcCommand::GetStatus => IpcResponse::Status(StatusInfo {
+                state: self.state,
+                wallpaper: self.wallpaper.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                ram_bytes: private_working_set(),
+                fps: self.settings.fps,
+                frame: self.last_frame.unwrap_or(0),
+                frame_count: self.info.map(|i| i.frame_count).unwrap_or(0),
+                codec: self.info.map(|i| i.codec.to_string()).unwrap_or_default(),
+                exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            }),
+            IpcCommand::Shutdown => {
+                self.quit = true;
+                IpcResponse::Ok
+            }
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.destroy_window();
+        tray::remove(self.main_hwnd, self.icon);
+    }
+}
+
+fn ipc_pop() -> Option<(IpcCommand, crate::ipc_server::Reply)> {
+    crate::ipc_server::QUEUE.lock().ok().and_then(|mut q| q.pop_front())
+}
+
+pub fn launch_studio() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let studio = exe.with_file_name("rwp-studio.exe");
+    if let Err(e) = std::process::Command::new(&studio).spawn() {
+        log(&format!("Không mở được {}: {e}", studio.display()));
+    }
+}

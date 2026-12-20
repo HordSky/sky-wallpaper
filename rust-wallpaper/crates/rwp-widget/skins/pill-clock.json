@@ -1,0 +1,10 @@
+{
+  "name": "Pill clock",
+  "w": 300, "h": 96,
+  "elements": [
+    {"t":"rrect","x":1,"y":1,"w":298,"h":94,"r":47,"fill":"#0B0B0DEB","stroke":"#FFFFFF1F","sw":1.5},
+    {"t":"circle","cx":42,"cy":48,"r":7,"fill":"#FFD27A"},
+    {"t":"text","x":170,"y":45,"size":46,"weight":600,"color":"#F4F1EA","align":"center","text":"{HH}:{mm}"},
+    {"t":"text","x":170,"y":77,"size":15,"weight":400,"color":"#A29D92","align":"center","text":"{dow}, {dd}/{MM}"}
+  ]
+}

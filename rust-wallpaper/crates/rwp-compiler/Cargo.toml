@@ -1,0 +1,23 @@
+[package]
+name = "rwp-compiler"
+description = "Chuyển video (Media Foundation) sang .rwp (khung BC1 căn lề 4 KB)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rwp-common.workspace = true
+rwp-h264.workspace = true
+rwp-hevc.workspace = true
+rayon = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_Storage_FileSystem",
+] }
