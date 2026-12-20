@@ -137,7 +137,7 @@ Closing the Studio window does not stop playback — the wallpaper is driven by 
 See [How the low memory usage works](#how-the-low-memory-usage-works) above — in short, no general-purpose render/scripting engine is kept resident; the player process only knows how to decode and present one pre-converted video stream.
 
 **Is this open source?**
-The source is public for anyone to view, but it is not open source in the permissive sense — all rights are reserved. Using, copying, modifying, or redistributing it requires the author's written permission. See [License](#license).
+Yes — MIT licensed, with one added condition: you must give visible credit to the original author when you use the code. See [License](#license).
 
 ## Status / roadmap
 
@@ -147,5 +147,5 @@ The source is public for anyone to view, but it is not open source in the permis
 
 ## License
 
-All rights reserved — see [LICENSE](LICENSE). The source is public for viewing/reference; using, copying, modifying, or redistributing it requires the author's written permission first.
+MIT - see [LICENSE](LICENSE). Free to use, copy, modify, and redistribute, including commercially - the only requirement is to give visible credit to the original author (HordSky) and link back to this repository.
 
