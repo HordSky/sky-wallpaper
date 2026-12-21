@@ -41,7 +41,7 @@ Notes on that table:
   - Delete a single wallpaper you no longer want, freeing its disk space immediately (the app shows you how much space was freed).
   - Delete all converted data at once if you want to start fresh.
 - **Transparent about disk and memory usage.** The Library screen shows total disk space in use and where the cache folder lives on disk (`%LOCALAPPDATA%\RustWallpaper\cache`). The status bar at the bottom of the window shows the current playback frame position and the background player's live RAM usage in real time — the number isn't just a marketing claim, you can watch it yourself while it's running.
-- **English / Vietnamese interface.** Switch the display language from Settings at any time; takes effect immediately.
+- **English / Vietnamese and 13 other languages interface.** Switch the display language from Settings at any time; takes effect immediately.
 - **Runs as a separate background process.** The video player that actually renders the wallpaper is a different, lightweight process from the Studio window you interact with. Closing the Studio UI does not stop the wallpaper — it keeps playing in the background using its own small footprint.
 - **No administrator rights required.** The installer installs to your user profile (`%LOCALAPPDATA%\Programs\Sky Wallpaper`), so it works on managed/restricted Windows accounts too.
 
