@@ -1,4 +1,6 @@
-﻿# Sky Wallpaper
+# Sky Wallpaper
+
+[![Discord](https://img.shields.io/badge/Discord-H%E1%BB%97%20tr%E1%BB%A3%20v%C3%A0%20s%E1%BB%ADa%20l%E1%BB%97i-5865F2?logo=discord&logoColor=white)](https://discord.gg/N4SawXkgY)
 
 A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as your desktop background using the GPU video decoder, with memory usage far below other live-wallpaper apps — typically a few megabytes, not hundreds.
 
@@ -137,7 +139,7 @@ Closing the Studio window does not stop playback — the wallpaper is driven by 
 See [How the low memory usage works](#how-the-low-memory-usage-works) above — in short, no general-purpose render/scripting engine is kept resident; the player process only knows how to decode and present one pre-converted video stream.
 
 **Is this open source?**
-Yes — MIT licensed, with one added condition: you must give visible credit to the original author when you use the code. See [License](#license).
+Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
 
@@ -147,5 +149,4 @@ Yes — MIT licensed, with one added condition: you must give visible credit to 
 
 ## License
 
-MIT - see [LICENSE](LICENSE). Free to use, copy, modify, and redistribute, including commercially - the only requirement is to give visible credit to the original author (HordSky) and link back to this repository.
-
+MIT
