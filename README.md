@@ -1,14 +1,11 @@
 # Sky Wallpaper
 
-[![Discord](https://img.shields.io/badge/Discord-H%E1%BB%97%20tr%E1%BB%A3%20v%C3%A0%20s%E1%BB%ADa%20l%E1%BB%97i-5865F2?logo=discord&logoColor=white)](https://discord.gg/N4SawXkgY)
-
 A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as your desktop background using the GPU video decoder, with memory usage far below other live-wallpaper apps — typically a few megabytes, not hundreds.
 
 ## Table of contents
 
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
-- [Screenshots](#screenshots)
 - [System requirements](#system-requirements)
 - [Installation](#installation)
 - [How to use it](#how-to-use-it)
@@ -28,11 +25,11 @@ Sky Wallpaper's background player is a minimal, purpose-built Win32 process buil
 |---|---|
 | Wallpaper Engine | ~20–60 MB |
 | Lively Wallpaper | ~150–330 MB |
-| **Sky Wallpaper** | **~3–5 MB** |
+| **Sky Wallpaper** | **~3–7 MB** |
 
 Notes on that table:
 - The Wallpaper Engine / Lively figures are commonly reported public numbers for those apps, not measured side-by-side on the identical machine in this repo — treat them as context for scale, not a controlled lab benchmark.
-- The Sky Wallpaper number *is* measured on the developer's machine (see [Screenshots](#screenshots) below) and is reproducible: both Windows Task Manager and the app's own in-app status readout report the same order of magnitude independently.
+- The Sky Wallpaper number was measured on one developer machine with a few test videos (about 3 MB to 7 MB depending on the video). It has not yet been measured across many machines or at every resolution and frame rate.
 
 ## Features
 
@@ -48,26 +45,6 @@ Notes on that table:
 - **Runs as a separate background process.** The video player that actually renders the wallpaper is a different, lightweight process from the Studio window you interact with. Closing the Studio UI does not stop the wallpaper — it keeps playing in the background using its own small footprint.
 - **No administrator rights required.** The installer installs to your user profile (`%LOCALAPPDATA%\Programs\Sky Wallpaper`), so it works on managed/restricted Windows accounts too.
 
-## Screenshots
-
-**Library — add a video, pick format/resolution/FPS, and manage every converted wallpaper you have:**
-
-![Library screen](screenshots/library-screen.png)
-
-In this screenshot: a 3840×2160 (4K) H.265 video at 60 FPS, 18.8 seconds long, taking 62.7 MB of disk space, currently marked "In use." The bottom status bar reports `Playing H.265 (frame 237/1130) · RAM rwp-player: 3.1 MB` — the player process's own self-reported memory use while actively decoding and presenting 4K video.
-
-**Settings — language switch, frame rate presets, and resolution presets:**
-
-![Settings screen](screenshots/settings-screen.png)
-
-Language is set to **English** here; the same screen in Vietnamese shows the identical controls with translated labels. Frame rate and resolution are both changeable at any time — resolution changes apply to videos converted from that point on, not retroactively to already-converted files.
-
-**Real-world memory usage in Windows Task Manager**, filtered to "sky", while the wallpaper is actively playing:
-
-![Task Manager showing ~3.9 MB RAM usage](screenshots/ram-task-manager.png)
-
-`Sky Wallpaper - Background` — the actual rendering process — sits at **3.9 MB** memory, **1% CPU**, and effectively 0% disk/network. This is Windows' own accounting (Working Set in Task Manager), independent of anything the app reports about itself, which is why it's included as a second, independent confirmation of the in-app RAM readout shown above.
-
 ## System requirements
 
 - Windows 10 or Windows 11, 64-bit.
@@ -76,7 +53,7 @@ Language is set to **English** here; the same screen in Vietnamese shows the ide
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.0.0-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.0.1-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
@@ -99,11 +76,11 @@ The architecture that gets Sky Wallpaper's memory down to single-digit megabytes
 1. **Conversion happens once, up front**, not on every playback. When you add a video, it's transcoded immediately into a GPU-friendly H.264/H.265 stream sized to your target resolution. All the expensive work (decoding the original container/codec, scaling, re-encoding) happens during this one-time conversion step, not during normal playback.
 2. **The player is a dedicated, minimal process.** `rwp-player` does nothing except open the converted video via Media Foundation/DXVA2 (Windows' own hardware video decode APIs) and present the decoded frames directly — no browser engine, no scripting runtime, no general-purpose UI toolkit loaded into that process.
 3. **The Studio UI is a separate process.** The window you interact with to manage your library and settings is a different process from the one actually rendering your wallpaper. You can close the Studio window to get it out of your way, and the wallpaper keeps playing from the lightweight player process alone.
-4. **Decoding is GPU-accelerated**, so the CPU and system RAM aren't doing the heavy lifting of video decode — that work happens on dedicated hardware on your GPU, which is also why CPU usage stays low (around 1% in the Task Manager screenshot above) even while actively playing 4K video.
+4. **Decoding is GPU-accelerated**, so the CPU and system RAM aren't doing the heavy lifting of video decode — that work happens on dedicated hardware on your GPU, which is also why CPU usage stays low (around 1% in Task Manager during testing) even while actively playing video.
 
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-source-code.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.0.1.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -120,7 +97,7 @@ This produces `rwp-studio.exe` and `rwp-player.exe` under `target\release\`. To 
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.0.0-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.0.1-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
@@ -142,6 +119,10 @@ See [How the low memory usage works](#how-the-low-memory-usage-works) above — 
 Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
+
+**Shipped in 1.0.1:** fixed videos with spaces or special characters in the file path; the cache folder is now created automatically (fixes an error on fresh installs).
+
+**Known issue:** on some older AMD cards (for example Radeon RX 580) the wallpaper may fail to apply with `CreateDecodeSwapChain` (0x80070057). Not fixed yet.
 
 **Shipped in 1.0.0:** video-to-wallpaper conversion (H.264/H.265, multiple resolution presets), adjustable playback frame rate, library management (switch/delete/delete-all), live RAM/frame readout, English/Vietnamese UI, no-admin-required installer.
 
