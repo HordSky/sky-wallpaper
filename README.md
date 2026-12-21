@@ -128,6 +128,20 @@ Yes, MIT licensed — see [Building from source](#building-from-source).
 
 **Planned for later versions:** desktop widgets (clock and similar small overlays), weather display, now-playing music info, and a community-contributed skin library.
 
-## License
+License
 
-MIT
+Sky Wallpaper is released under the MIT License.
+
+Copyright (c) 2026 HordSky
+
+Credits and third-party software
+
+Sky Wallpaper is built with these open-source libraries. Thanks to their authors:
+
+windows-rs by Microsoft (MIT / Apache-2.0): Win32, Direct3D and Media Foundation bindings.
+egui / eframe by Emil Ernerfeldt (MIT / Apache-2.0): the Studio interface.
+image (MIT / Apache-2.0): image decoding.
+rayon (MIT / Apache-2.0): parallel processing.
+rfd (MIT): native file dialogs.
+serde and serde_json (MIT / Apache-2.0): settings and data formats.
+NSIS (zlib/libpng license): installer.
