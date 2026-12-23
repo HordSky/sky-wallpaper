@@ -22,7 +22,7 @@ Most live-wallpaper apps keep a large, general-purpose render engine resident in
 
 Sky Wallpaper's background player is a minimal, purpose-built Win32 process built directly on the Direct3D 11 video decoder (DXVA) and DirectComposition. It does exactly one job: decode a pre-converted, GPU-ready video and present each frame to the desktop. There is no browser engine, no general scripting runtime, no physics engine, and no extra compositing layers — which is why its memory footprint is measured in single-digit megabytes instead of tens or hundreds.
 
-| App | Typical RAM (background/player process) |
+| App | Typical RAM (background/player process, working set) |
 |---|---|
 | Wallpaper Engine | ~20–60 MB |
 | Lively Wallpaper | ~150–330 MB |
@@ -30,7 +30,9 @@ Sky Wallpaper's background player is a minimal, purpose-built Win32 process buil
 
 Notes on that table:
 - The Wallpaper Engine / Lively figures are commonly reported public numbers for those apps, not measured side-by-side on the identical machine in this repo — treat them as context for scale, not a controlled lab benchmark.
-- The Sky Wallpaper number was measured on one developer machine with a few test videos (about 3 MB to 7 MB depending on the video). It has not yet been measured across many machines or at every resolution and frame rate.
+- The Sky Wallpaper number is the **working set** of the `rwp-player` process only: the part of its memory that is physically in RAM, as shown in Task Manager or PowerShell. It was measured on one developer machine with a few test videos, between about 2.6 MB and 6.7 MB. It has not yet been measured across many machines or at every resolution and frame rate.
+- The Sky Wallpaper number does **not** include the Studio window (it is a separate process, and it exits when you close it, so it uses no memory while closed), the GPU memory (VRAM) used for decoding and display, or the memory that Windows and the graphics driver use. Private commit (about 120 MB in the same measurement) is reserved virtual memory, not physical RAM, and is not the figure to compare.
+- VRAM depends on the resolution. The decode buffers alone are about 3 MB per 1080p frame and about 12 MB per 4K frame, with four buffers in use. The fallback path also needs two screen-sized buffers. No VRAM figure is given here until it has been measured.
 
 ## Features
 
