@@ -10,6 +10,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [Installation](#installation)
 - [How to use it](#how-to-use-it)
 - [How the low memory usage works](#how-the-low-memory-usage-works)
+- [Display paths and fallback](#display-paths-and-fallback)
 - [Building from source](#building-from-source)
 - [FAQ](#faq)
 - [Status / roadmap](#status--roadmap)
@@ -19,7 +20,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 
 Most live-wallpaper apps keep a large, general-purpose render engine resident in memory the entire time, even when all they're actually doing is looping a video clip. That engine usually brings along a browser renderer, a scripting runtime, a physics/particle system, or all three — useful for interactive wallpapers, but pure overhead for the common case of "just play this video on my desktop."
 
-Sky Wallpaper's background player is a minimal, purpose-built Win32 process built directly on DXVA2/Media Foundation. It does exactly one job: decode a pre-converted, GPU-ready video and present each frame to the desktop. There is no browser engine, no general scripting runtime, no physics engine, and no extra compositing layers — which is why its memory footprint is measured in single-digit megabytes instead of tens or hundreds.
+Sky Wallpaper's background player is a minimal, purpose-built Win32 process built directly on the Direct3D 11 video decoder (DXVA) and DirectComposition. It does exactly one job: decode a pre-converted, GPU-ready video and present each frame to the desktop. There is no browser engine, no general scripting runtime, no physics engine, and no extra compositing layers — which is why its memory footprint is measured in single-digit megabytes instead of tens or hundreds.
 
 | App | Typical RAM (background/player process) |
 |---|---|
@@ -41,7 +42,7 @@ Notes on that table:
   - Delete a single wallpaper you no longer want, freeing its disk space immediately (the app shows you how much space was freed).
   - Delete all converted data at once if you want to start fresh.
 - **Transparent about disk and memory usage.** The Library screen shows total disk space in use and where the cache folder lives on disk (`%LOCALAPPDATA%\RustWallpaper\cache`). The status bar at the bottom of the window shows the current playback frame position and the background player's live RAM usage in real time — the number isn't just a marketing claim, you can watch it yourself while it's running.
-- **English / Vietnamese and 13 other languages interface.** Switch the display language from Settings at any time; takes effect immediately.
+- **English, Vietnamese and 13 other interface languages.** Switch the display language from Settings at any time; takes effect immediately.
 - **Runs as a separate background process.** The video player that actually renders the wallpaper is a different, lightweight process from the Studio window you interact with. Closing the Studio UI does not stop the wallpaper — it keeps playing in the background using its own small footprint.
 - **No administrator rights required.** The installer installs to your user profile (`%LOCALAPPDATA%\Programs\Sky Wallpaper`), so it works on managed/restricted Windows accounts too.
 
@@ -53,7 +54,7 @@ Notes on that table:
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.0.1-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.0.2-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
@@ -74,13 +75,34 @@ Notes on that table:
 The architecture that gets Sky Wallpaper's memory down to single-digit megabytes:
 
 1. **Conversion happens once, up front**, not on every playback. When you add a video, it's transcoded immediately into a GPU-friendly H.264/H.265 stream sized to your target resolution. All the expensive work (decoding the original container/codec, scaling, re-encoding) happens during this one-time conversion step, not during normal playback.
-2. **The player is a dedicated, minimal process.** `rwp-player` does nothing except open the converted video via Media Foundation/DXVA2 (Windows' own hardware video decode APIs) and present the decoded frames directly — no browser engine, no scripting runtime, no general-purpose UI toolkit loaded into that process.
+2. **The player is a dedicated, minimal process.** `rwp-player` does nothing except read the converted video, decode it with the GPU through Direct3D 11 / DXVA, and present the decoded frames (see [Display paths and fallback](#display-paths-and-fallback)) — no browser engine, no scripting runtime, no general-purpose UI toolkit loaded into that process.
 3. **The Studio UI is a separate process.** The window you interact with to manage your library and settings is a different process from the one actually rendering your wallpaper. You can close the Studio window to get it out of your way, and the wallpaper keeps playing from the lightweight player process alone.
 4. **Decoding is GPU-accelerated**, so the CPU and system RAM aren't doing the heavy lifting of video decode — that work happens on dedicated hardware on your GPU, which is also why CPU usage stays low (around 1% in Task Manager during testing) even while actively playing video.
 
+## Display paths and fallback
+
+After the GPU decodes a frame, the player puts it on the desktop in one of two ways. The choice is automatic.
+
+```mermaid
+flowchart TD
+    A[Converted video H.264 / H.265] --> B[GPU decoder: NV12 frame]
+    B --> C{Decode swapchain accepted?}
+    C -- Yes --> D[Primary: decode swapchain]
+    C -- No --> E[Fallback: Video Processor converts NV12 to BGRA]
+    E --> F[Ordinary composition swapchain]
+    D --> G[DirectComposition: desktop wallpaper]
+    F --> G
+```
+
+- **Primary: decode swapchain.** The decoded frame goes to DirectComposition with no extra copy.
+- **Fallback: Video Processor.** Used when the PC rejects the decode swapchain, for example when `CreateDecodeSwapChain` fails with `0x80070057`. It needs extra video memory for two screen-sized buffers, about 17 MB at 1920×1080 (calculated, not measured).
+- **Failure during playback.** If showing a frame fails on the primary path, the player retries after a few seconds and uses the fallback until it is restarted.
+
+The fallback has not yet been confirmed on the affected hardware. `%LOCALAPPDATA%\RustWallpaper\player.log` records which path is in use: `Cách hiện: decode swapchain` (primary) or `Cách hiện: Video Processor (dự phòng)` (fallback). To test the fallback on any PC, start `rwp-player.exe` with the environment variable `RWP_FORCE_VP=1`.
+
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-open-source-1.0.1.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.0.2.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -97,14 +119,14 @@ This produces `rwp-studio.exe` and `rwp-player.exe` under `target\release\`. To 
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.0.1-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.0.2-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
 ## FAQ
 
 **Does it work with any video file?**
-Any video Windows itself can decode (via its built-in codecs) can be added — Sky Wallpaper converts it to its own internal format before playback, so the original file's format doesn't need to match what the player understands directly. Audio in the source video is dropped (wallpapers play silently); the converted video must have the same aspect ratio as your chosen target resolution, or the app shows an error asking you to adjust it.
+Any video Windows itself can decode (via its built-in codecs) can be added — Sky Wallpaper converts it to its own internal format before playback, so the original file's format doesn't need to match what the player understands directly. Audio in the source video is dropped (wallpapers play silently). Videos with a different aspect ratio are cropped to fill the target resolution.
 
 **How long does conversion take?**
 Roughly proportional to the video's length and chosen resolution — as a reference point, an 18.8-second clip converted to 4K/H.265 took under a minute on the developer's machine. Longer videos and higher resolutions take proportionally longer.
@@ -120,28 +142,28 @@ Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
 
-**Shipped in 1.0.1:** fixed videos with spaces or special characters in the file path; the cache folder is now created automatically (fixes an error on fresh installs).
+**In 1.0.2:** a second display path for PCs where applying failed with `CreateDecodeSwapChain` (0x80070057), not yet confirmed on the affected hardware; videos with a different aspect ratio can now be added; long file names are handled; the Visual C++ Redistributable is no longer required.
 
-**Known issue:** on some older AMD cards (for example Radeon RX 580) the wallpaper may fail to apply with `CreateDecodeSwapChain` (0x80070057). Not fixed yet.
+**Shipped in 1.0.1:** fixed videos with spaces or special characters in the file path; the cache folder is now created automatically (fixes an error on fresh installs).
 
 **Shipped in 1.0.0:** video-to-wallpaper conversion (H.264/H.265, multiple resolution presets), adjustable playback frame rate, library management (switch/delete/delete-all), live RAM/frame readout, English/Vietnamese UI, no-admin-required installer.
 
 **Planned for later versions:** desktop widgets (clock and similar small overlays), weather display, now-playing music info, and a community-contributed skin library.
 
-License
+## License
 
-Sky Wallpaper is released under the MIT License.
+Sky Wallpaper is released under the [MIT License](LICENSE).
 
 Copyright (c) 2026 HordSky
 
-Credits and third-party software
+### Credits and third-party software
 
 Sky Wallpaper is built with these open-source libraries. Thanks to their authors:
 
-windows-rs by Microsoft (MIT / Apache-2.0): Win32, Direct3D and Media Foundation bindings.
-egui / eframe by Emil Ernerfeldt (MIT / Apache-2.0): the Studio interface.
-image (MIT / Apache-2.0): image decoding.
-rayon (MIT / Apache-2.0): parallel processing.
-rfd (MIT): native file dialogs.
-serde and serde_json (MIT / Apache-2.0): settings and data formats.
-NSIS (zlib/libpng license): installer.
+- [windows-rs](https://github.com/microsoft/windows-rs) by Microsoft (MIT / Apache-2.0): Win32, Direct3D and Media Foundation bindings.
+- [egui / eframe](https://github.com/emilk/egui) by Emil Ernerfeldt (MIT / Apache-2.0): the Studio interface.
+- [image](https://github.com/image-rs/image) (MIT / Apache-2.0): image decoding.
+- [rayon](https://github.com/rayon-rs/rayon) (MIT / Apache-2.0): parallel processing.
+- [rfd](https://github.com/PolyMeilex/rfd) (MIT): native file dialogs.
+- [serde](https://github.com/serde-rs/serde) and [serde_json](https://github.com/serde-rs/json) (MIT / Apache-2.0): settings and data formats.
+- [NSIS](https://nsis.sourceforge.io/) (zlib/libpng license): installer.
