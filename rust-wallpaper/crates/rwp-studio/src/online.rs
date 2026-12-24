@@ -441,7 +441,7 @@ fn inbox(q: serde_json::Value) -> Result<Reply, String> {
     }
 }
 
-pub fn submit(path: &Path) -> Result<(), String> {
+pub fn submit(path: &Path, name: &str) -> Result<(), String> {
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size == 0 || size > MAX_SUBMIT {
         return Err("Video phải nhỏ hơn 50 MB".into());
@@ -450,9 +450,8 @@ pub fn submit(path: &Path) -> Result<(), String> {
     let token = valid_token().map_err(|e| format!("Đăng nhập: {e}"))?;
     let thumbs = thumbnails(path).map_err(|e| format!("Đọc video: {e}"))?;
     let video = std::fs::read(path).map_err(|e| e.to_string())?;
-    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let start = inbox(serde_json::json!({
-        "action": "begin", "github_token": token, "name": name, "size": video.len(),
+        "action": "begin", "github_token": token, "name": name.trim(), "size": video.len(),
         "thumbs": thumbs, "agreed_at": agreed,
     }))
     .map_err(|e| format!("Xin link tải: {e}"))?;

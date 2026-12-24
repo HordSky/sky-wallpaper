@@ -86,6 +86,8 @@ pub struct StudioApp {
     /// Ba ô cam kết khi cửa sổ điều khoản đang mở.
     terms: Option<[bool; 3]>,
     submitting: bool,
+    /// Video đã chọn để gửi và tên đang gõ.
+    submit_draft: Option<(PathBuf, String)>,
     update: Option<String>,
     updating: bool,
     tx: Sender<UiMsg>,
@@ -236,6 +238,7 @@ impl StudioApp {
             thumbs: Default::default(),
             terms: None,
             submitting: false,
+            submit_draft: None,
             update: None,
             updating: false,
             logo: None,
@@ -702,11 +705,33 @@ impl StudioApp {
             self.set_notice(tr("Đăng nhập GitHub xong, hãy bấm gửi lại."), false);
             self.start_login(ctx);
         } else if let Some(path) = rfd::FileDialog::new().add_filter("MP4", &["mp4"]).pick_file() {
+            let name = path.file_stem().map(|s| s.to_string_lossy().chars().take(60).collect()).unwrap_or_default();
+            self.submit_draft = Some((path, name));
+        }
+    }
+
+    /// Cửa sổ đặt tên trước khi gửi (điền sẵn tên tệp).
+    fn ui_submit_name(&mut self, ctx: &egui::Context) {
+        let Some((path, mut name)) = self.submit_draft.take() else { return };
+        let (mut send, mut cancel) = (false, false);
+        egui::Window::new(tr("Gửi video của bạn")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(tr("Tên video"));
+            let edit = ui.add(egui::TextEdit::singleline(&mut name).char_limit(60).desired_width(320.0));
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                let ok = !name.trim().is_empty();
+                send = ui.add_enabled(ok, egui::Button::new(tr("Gửi"))).clicked() || (enter && ok);
+                cancel = ui.button(tr("Hủy")).clicked();
+            });
+        });
+        if send {
             self.submitting = true;
             self.set_notice(tr("Đang gửi video…"), false);
             self.spawn(ctx, move |tx, _| {
-                let _ = tx.send(UiMsg::Submitted(online::submit(&path)));
+                let _ = tx.send(UiMsg::Submitted(online::submit(&path, &name)));
             });
+        } else if !cancel {
+            self.submit_draft = Some((path, name));
         }
     }
 
@@ -1301,6 +1326,7 @@ impl eframe::App for StudioApp {
         }
 
         self.ui_terms(&ctx);
+        self.ui_submit_name(&ctx);
 
         let middle = egui::Frame::new().fill(NIGHT).inner_margin(18.0);
         egui::CentralPanel::default().frame(middle).show(ui, |ui| match self.tab {
