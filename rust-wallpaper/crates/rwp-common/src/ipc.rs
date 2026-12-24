@@ -56,6 +56,9 @@ pub struct StatusInfo {
     /// Bản player cũ không gửi trường này (rỗng).
     #[serde(default)]
     pub exe: String,
+    /// Lỗi phát gần nhất (rỗng = không có).
+    #[serde(default)]
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,7 +172,7 @@ mod tests {
             frame: 0,
             frame_count: 2,
             codec: String::from("H.264"),
-            exe: String::from(r"C:\rwp\rwp-player.exe"),
+            error: String::new(), exe: String::from(r"C:\rwp\rwp-player.exe"),
         });
         let s = serde_json::to_string(&r).unwrap();
         assert!(!s.contains('\n'));

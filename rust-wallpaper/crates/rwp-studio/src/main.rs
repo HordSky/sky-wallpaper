@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod online;
+#[cfg(windows)]
 mod sys;
 #[cfg(windows)]
 mod worker;

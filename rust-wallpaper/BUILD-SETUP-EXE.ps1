@@ -1,18 +1,18 @@
-# Chạy script này trong PowerShell, từ thư mục rust-wallpaper (nơi chứa file này).
+﻿# Chạy script này trong PowerShell, từ thư mục rust-wallpaper (nơi chứa file này).
 # Yêu cầu máy đã có: Rust (rustup + target x86_64-pc-windows-msvc, mặc định khi cài rustup trên Windows)
 #                    và NSIS (makensis) - tải tại https://nsis.sourceforge.io/Download rồi thêm vào PATH,
 #                    hoặc cài bằng: winget install NSIS.NSIS
-# Kết quả: .\SkyWallpaper-1.0.0-setup.exe
+# Kết quả: .\SkyWallpaper-1.0.3-setup.exe
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 Set-Location $root
 
-Write-Host "== 1/3 Build rwp-studio, rwp-player (ban 1.0 khong co widget) ==" -ForegroundColor Cyan
+Write-Host "== 1/3 Build rwp-studio, rwp-player (release) ==" -ForegroundColor Cyan
 cargo build --release -p rwp-studio -p rwp-player
 
 $bin = Join-Path $root "target\release"
-$out = Join-Path $root "SkyWallpaper-1.0.0-setup.exe"
+$out = Join-Path $root "SkyWallpaper-1.0.3-setup.exe"
 $icon = Join-Path $root "crates\rwp-studio\sky.ico"
 $nsi = Join-Path $root "installer\sky-wallpaper.nsi"
 

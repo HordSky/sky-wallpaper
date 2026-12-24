@@ -173,6 +173,8 @@ pub struct App {
     next_trim: i64,
     retry_at: i64,
     last_error: Option<String>,
+    /// Số lần liên tiếp không bắt đầu phát được.
+    failures: u32,
     use_dcomp: bool,
     own_pid: u32,
     metrics: Option<Metrics>,
@@ -230,6 +232,7 @@ impl App {
             next_trim: now + ms_to_qpc(30_000),
             retry_at: 0,
             last_error: None,
+            failures: 0,
             use_dcomp,
             own_pid: unsafe { GetCurrentProcessId() },
             metrics: opts.measure.then(|| {
@@ -288,18 +291,24 @@ impl App {
                     Ok(()) => {
                         self.state = PlayerState::Playing;
                         self.last_error = None;
+                        self.failures = 0;
                         log("Trạng thái: đang phát");
                         trim_memory();
                     }
                     Err(e) => {
                         // Chỉ ghi khi lỗi đổi, tránh spam log mỗi 3 giây.
                         if self.last_error.as_deref() != Some(e.as_str()) {
-                            log(&format!("Không bắt đầu phát được: {e} (sẽ thử lại mỗi 3 giây)"));
+                            log(&format!("Không bắt đầu phát được: {e} (thử lại mỗi 3 giây, tối đa 10 lần)"));
                         }
                         self.last_error = Some(e);
                         self.stop_surface();
                         self.state = PlayerState::Idle;
-                        self.retry_at = now + ms_to_qpc(3000);
+                        // Lỗi kéo dài (driver/GPU): thôi thử, chờ người dùng áp dụng lại hoặc màn hình đổi.
+                        self.failures += 1;
+                        self.retry_at = if self.failures >= 10 { i64::MAX } else { now + ms_to_qpc(3000) };
+                        if self.failures == 10 {
+                            log("Dừng thử lại sau 10 lần không phát được");
+                        }
                     }
                 }
             }
@@ -638,6 +647,7 @@ impl App {
                         log("Explorer khởi động lại: gắn lại tray và cửa sổ nền");
                         tray::add(self.main_hwnd, self.icon);
                         self.destroy_window();
+                        self.failures = 0;
                         self.retry_at = 0;
                         self.sync_state();
                     }
@@ -646,6 +656,7 @@ impl App {
                         if self.has_surface() {
                             self.drop_gfx();
                             self.state = PlayerState::Idle;
+                            self.failures = 0;
                             self.retry_at = 0;
                             self.sync_state();
                         }
@@ -716,6 +727,7 @@ impl App {
         self.elapsed_100ns = 0;
         self.manual_pause = false;
         self.state = PlayerState::Idle;
+        self.failures = 0;
         self.retry_at = 0;
         self.last_error = None;
         self.sync_state();
@@ -762,6 +774,7 @@ impl App {
                 frame: self.last_frame.unwrap_or(0),
                 frame_count: self.info.map(|i| i.frame_count).unwrap_or(0),
                 codec: self.info.map(|i| i.codec.to_string()).unwrap_or_default(),
+                error: self.last_error.clone().unwrap_or_default(),
                 exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             }),
             IpcCommand::Shutdown => {

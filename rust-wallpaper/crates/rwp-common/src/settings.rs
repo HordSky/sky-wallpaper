@@ -72,6 +72,8 @@ pub struct AppSettings {
     pub custom_codec: CustomCodec,
     /// Ngôn ngữ giao diện: mã như `vi`, `en`, `zh`… Rỗng = tự theo ngôn ngữ Windows.
     pub language: String,
+    /// Studio tự hỏi GitHub xem có bản mới không.
+    pub check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -89,6 +91,7 @@ impl Default for AppSettings {
             custom_native: false,
             custom_codec: CustomCodec::Auto,
             language: String::new(),
+            check_updates: true,
         }
     }
 }

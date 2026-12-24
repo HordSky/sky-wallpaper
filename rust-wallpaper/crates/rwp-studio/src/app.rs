@@ -1,6 +1,7 @@
 //! Giao diện egui: tab Thư viện + tab Cài đặt + thanh trạng thái.
 
 use rwp_common::i18n::{self, tr, trf, Lang};
+use crate::online::{self, Sample};
 use crate::worker::{self, fmt_bytes};
 use eframe::egui::{self, Color32, RichText};
 use crate::worker::{ConvMode, Converted, Meta};
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Library,
+    Samples,
+    Profile,
     Settings,
 }
 
@@ -34,6 +37,15 @@ struct ConvJob {
 }
 
 enum UiMsg {
+    Update(Option<String>),
+    Profile(String, Result<online::Profile, String>),
+    Updating(Result<(), String>),
+    LoginCode(String),
+    LoggedIn(Result<String, String>),
+    Samples(Result<Vec<Sample>, String>),
+    Downloaded(Result<PathBuf, String>),
+    Thumb(String, Vec<u8>),
+    Submitted(Result<(), String>),
     Status(Result<StatusInfo, String>),
     Picked(Option<PathBuf>),
     /// Kết quả chuyển đổi và ghi chú (nếu có).
@@ -63,6 +75,19 @@ pub struct StudioApp {
     convert_mode: ConvMode,
     /// Cài đặt đã đổi nhưng chưa ghi ra đĩa (đang kéo chuột trên ô số).
     settings_dirty: bool,
+    user: Option<String>,
+    login_code: Option<String>,
+    /// Hồ sơ đã tải (tên tài khoản, nội dung, ảnh đại diện).
+    profile: Option<(String, Result<online::Profile, String>, Option<egui::TextureHandle>)>,
+    logging_in: bool,
+    samples: Option<Result<Vec<Sample>, String>>,
+    downloading: bool,
+    thumbs: std::collections::HashMap<String, egui::TextureHandle>,
+    /// Ba ô cam kết khi cửa sổ điều khoản đang mở.
+    terms: Option<[bool; 3]>,
+    submitting: bool,
+    update: Option<String>,
+    updating: bool,
     tx: Sender<UiMsg>,
     rx: Receiver<UiMsg>,
 }
@@ -192,7 +217,27 @@ impl StudioApp {
             });
         }
 
+        if settings.check_updates {
+            let tx = tx.clone();
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(UiMsg::Update(online::check_update()));
+                ctx.request_repaint();
+            });
+        }
+
         let mut app = StudioApp {
+            user: online::saved_user(),
+            login_code: None,
+            profile: None,
+            logging_in: false,
+            samples: None,
+            downloading: false,
+            thumbs: Default::default(),
+            terms: None,
+            submitting: false,
+            update: None,
+            updating: false,
             logo: None,
             tab: Tab::Library,
             settings,
@@ -396,6 +441,76 @@ impl StudioApp {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 UiMsg::Status(s) => self.status = Some(s),
+                UiMsg::Update(v) => self.update = v,
+                UiMsg::Profile(login, r) => {
+                    let texture = r.as_ref().ok().and_then(|p| image::load_from_memory(&p.avatar).ok()).map(|img| {
+                        let img = img.to_rgba8();
+                        let size = [img.width() as usize, img.height() as usize];
+                        ctx.load_texture("avatar", egui::ColorImage::from_rgba_unmultiplied(size, &img), egui::TextureOptions::LINEAR)
+                    });
+                    self.profile = Some((login, r, texture));
+                }
+                UiMsg::Updating(Ok(())) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                UiMsg::Updating(Err(e)) => {
+                    self.updating = false;
+                    self.set_notice(trf("Không cập nhật được: {0}", &[e]), true);
+                }
+                UiMsg::LoginCode(code) => {
+                    ctx.copy_text(code.clone());
+                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/login/device"));
+                    self.login_code = Some(code);
+                }
+                UiMsg::LoggedIn(r) => {
+                    self.logging_in = false;
+                    self.login_code = None;
+                    match r {
+                        Ok(name) => self.user = Some(name),
+                        Err(e) => self.set_notice(e, true),
+                    }
+                }
+                UiMsg::Samples(r) => {
+                    let urls: Vec<String> = r.iter().flatten().map(|s| s.thumb.clone()).filter(|u| u.starts_with("https://github.com/")).collect();
+                    self.samples = Some(r);
+                    self.spawn(ctx, move |tx, ctx| {
+                        for url in urls {
+                            if let Some(bytes) = online::image_bytes(&url) {
+                                let _ = tx.send(UiMsg::Thumb(url, bytes));
+                                ctx.request_repaint();
+                            }
+                        }
+                    });
+                }
+                UiMsg::Thumb(url, bytes) => {
+                    if let Ok(img) = image::load_from_memory(&bytes) {
+                        let img = img.to_rgba8();
+                        let size = [img.width() as usize, img.height() as usize];
+                        let tex = ctx.load_texture(url.clone(), egui::ColorImage::from_rgba_unmultiplied(size, &img), egui::TextureOptions::LINEAR);
+                        self.thumbs.insert(url, tex);
+                    }
+                }
+                UiMsg::Submitted(r) => {
+                    self.submitting = false;
+                    match r {
+                        Ok(()) => self.set_notice(tr("Đã gửi. Video đang chờ duyệt."), false),
+                        Err(e) => {
+                            if !online::has_token() {
+                                self.user = None;
+                            }
+                            self.set_notice(e, true);
+                        }
+                    }
+                }
+                UiMsg::Downloaded(r) => {
+                    self.downloading = false;
+                    match r {
+                        Ok(video) if self.job.is_none() => {
+                            self.tab = Tab::Library;
+                            self.start_convert(video, ctx);
+                        }
+                        Ok(_) => {}
+                        Err(e) => self.set_notice(e, true),
+                    }
+                }
                 UiMsg::Picked(f) => {
                     self.picking = false;
                     if let Some(p) = f {
@@ -460,12 +575,241 @@ impl StudioApp {
         }
     }
 
+    // ------------------------------------------------------------ mạng
+
+    fn spawn(&self, ctx: &egui::Context, work: impl FnOnce(Sender<UiMsg>, egui::Context) + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            work(tx, ctx.clone());
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_login(&mut self, ctx: &egui::Context) {
+        if self.logging_in {
+            return;
+        }
+        self.logging_in = true;
+        self.spawn(ctx, |tx, ctx| {
+            let show = tx.clone();
+            let r = online::login(move |code| {
+                let _ = show.send(UiMsg::LoginCode(code));
+                ctx.request_repaint();
+            });
+            let _ = tx.send(UiMsg::LoggedIn(r));
+        });
+    }
+
+    /// Góc phải thanh trên: cập nhật và tài khoản GitHub.
+    fn ui_account(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if let Some(name) = self.user.clone() {
+            ui.menu_button(format!("GitHub: {name}"), |ui| {
+                if ui.button(tr("Hồ sơ")).clicked() {
+                    self.tab = Tab::Profile;
+                }
+                if ui.button(tr("Đăng xuất")).clicked() {
+                    online::logout();
+                    self.user = None;
+                }
+            });
+        } else if ui.add_enabled(!self.logging_in, egui::Button::new(tr("Đăng nhập GitHub"))).clicked() {
+            self.start_login(&ctx);
+        }
+        if let Some(v) = self.update.clone() {
+            let idle = self.job.is_none() && !self.updating;
+            let label = if self.updating { tr("Đang cập nhật…") } else { trf("Cập nhật {0}", &[v]) };
+            if ui.add_enabled(idle, apply_button(&label, false)).clicked() {
+                self.updating = true;
+                self.spawn(&ctx, |tx, _| {
+                    let _ = tx.send(UiMsg::Updating(online::install_update()));
+                });
+            }
+        }
+    }
+
+    fn ui_profile(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let Some(login) = self.user.clone() else {
+            ui.label(tr("Đăng nhập để xem hồ sơ."));
+            if ui.add_enabled(!self.logging_in, egui::Button::new(tr("Đăng nhập GitHub"))).clicked() {
+                self.start_login(&ctx);
+            }
+            return;
+        };
+        if self.profile.as_ref().is_none_or(|p| p.0 != login) {
+            // Đánh dấu trước để chỉ tải một lần.
+            self.profile = Some((login.clone(), Ok(Default::default()), None));
+            let who = login.clone();
+            self.spawn(&ctx, move |tx, _| {
+                let r = online::profile(&who);
+                let _ = tx.send(UiMsg::Profile(who, r));
+            });
+        }
+        let Some((_, data, texture)) = &self.profile else { return };
+        let mut sign_out = false;
+        let mut reload = false;
+        card(false).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if let Some(t) = texture {
+                    ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(72.0, 72.0)).corner_radius(36.0));
+                }
+                ui.vertical(|ui| {
+                    if let Ok(p) = data {
+                        if !p.name.is_empty() {
+                            ui.label(RichText::new(&p.name).strong().size(18.0));
+                        }
+                    }
+                    ui.label(RichText::new(format!("@{login}")).color(MUTED));
+                    ui.hyperlink_to(tr("Mở trang GitHub"), format!("https://github.com/{login}"));
+                });
+            });
+            if let Err(e) = data {
+                ui.colored_label(Color32::from_rgb(240, 110, 100), trf("Không tải được hồ sơ: {0}", &[e.clone()]));
+                reload = ui.button(tr("Thử lại")).clicked();
+            }
+            ui.separator();
+            ui.label(trf("Hình nền trong thư viện: {0}", &[self.lib.len().to_string()]));
+            sign_out = ui.button(tr("Đăng xuất")).clicked();
+        });
+        if reload {
+            self.profile = None;
+        }
+        if sign_out {
+            online::logout();
+            self.user = None;
+            self.profile = None;
+        }
+    }
+
+    fn start_submit(&mut self, ctx: &egui::Context) {
+        if online::terms_accepted().is_none() {
+            self.terms = Some([false; 3]);
+        } else if self.user.is_none() || !online::has_token() {
+            self.set_notice(tr("Đăng nhập GitHub xong, hãy bấm gửi lại."), false);
+            self.start_login(ctx);
+        } else if let Some(path) = rfd::FileDialog::new().add_filter("MP4", &["mp4"]).pick_file() {
+            self.submitting = true;
+            self.set_notice(tr("Đang gửi video…"), false);
+            self.spawn(ctx, move |tx, _| {
+                let _ = tx.send(UiMsg::Submitted(online::submit(&path)));
+            });
+        }
+    }
+
+    fn ui_terms(&mut self, ctx: &egui::Context) {
+        let Some(mut boxes) = self.terms else { return };
+        let (mut agree, mut cancel) = (false, false);
+        egui::Window::new(tr("Điều khoản gửi video")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.checkbox(&mut boxes[0], tr("Tôi sở hữu video này hoặc được phép chia sẻ công khai."));
+            ui.checkbox(&mut boxes[1], tr("Video không có nội dung khiêu dâm, bạo lực, thù ghét, hay người thật chưa đồng ý."));
+            ui.checkbox(&mut boxes[2], tr("Tôi chịu trách nhiệm về video. Tên GitHub của tôi và video sẽ công khai khi được duyệt."));
+            ui.horizontal(|ui| {
+                agree = ui.add_enabled(boxes.iter().all(|b| *b), egui::Button::new(tr("Đồng ý"))).clicked();
+                cancel = ui.button(tr("Hủy")).clicked();
+            });
+        });
+        self.terms = Some(boxes);
+        if cancel {
+            self.terms = None;
+        }
+        if agree {
+            online::accept_terms();
+            self.terms = None;
+            self.start_submit(ctx);
+        }
+    }
+
+    fn ui_samples(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if let Some((text, is_err)) = self.notice.clone() {
+            let color = if is_err { Color32::from_rgb(240, 110, 100) } else { Color32::from_rgb(120, 210, 150) };
+            ui.colored_label(color, text);
+        }
+        let mut send = false;
+        ui.horizontal(|ui| {
+            if ui.button(tr("Tải lại danh sách")).clicked() {
+                self.samples = None;
+            }
+            send = ui.add_enabled(!self.submitting, apply_button(&tr("Gửi video của bạn"), false)).clicked();
+            if self.submitting {
+                ui.spinner();
+            }
+        });
+        if send {
+            self.start_submit(&ctx);
+        }
+        let list = match &self.samples {
+            Some(Ok(list)) => list.clone(),
+            Some(Err(e)) => {
+                ui.colored_label(Color32::from_rgb(240, 110, 100), trf("Không tải được danh sách: {0}", &[e.clone()]));
+                return;
+            }
+            None => {
+                // Đặt danh sách rỗng ngay để chỉ tải một lần.
+                self.samples = Some(Ok(Vec::new()));
+                self.spawn(&ctx, |tx, _| {
+                    let _ = tx.send(UiMsg::Samples(online::samples()));
+                });
+                return;
+            }
+        };
+        if list.is_empty() {
+            ui.label(RichText::new(tr("Chưa có video mẫu.")).color(MUTED));
+        }
+        let busy = self.downloading || self.job.is_some();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for s in &list {
+                    card(false).show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(220.0);
+                            let size = egui::vec2(220.0, 124.0);
+                            match self.thumbs.get(&s.thumb) {
+                                Some(t) => {
+                                    ui.add(egui::Image::new(t).fit_to_exact_size(size).corner_radius(8.0));
+                                }
+                                None => {
+                                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                    ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(90));
+                                }
+                            }
+                            ui.add(egui::Label::new(RichText::new(&s.name).strong()).truncate());
+                            let by = if s.author.is_empty() { s.license.clone() } else { format!("@{}", s.author) };
+                            ui.label(RichText::new(by).small().color(MUTED));
+                            if ui.add_enabled(!busy, apply_button(&tr("Thêm"), false)).clicked() {
+                                if self.user.is_none() {
+                                    self.set_notice(tr("Hãy đăng nhập GitHub để thêm video mẫu."), false);
+                                    self.start_login(&ctx);
+                                } else {
+                                    self.downloading = true;
+                                    let sample = s.clone();
+                                    self.spawn(&ctx, move |tx, _| {
+                                        let _ = tx.send(UiMsg::Downloaded(online::download_sample(&sample)));
+                                    });
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        if self.downloading {
+            ui.label(tr("Đang tải…"));
+        }
+    }
+
     // ------------------------------------------------------------ vẽ giao diện
 
     fn status_text(&self) -> (String, Color32) {
         match &self.status {
             None => (tr("Đang kết nối tới rwp-player…"), MUTED),
             Some(Err(e)) => (format!("rwp-player: {e}"), Color32::from_rgb(230, 120, 90)),
+            Some(Ok(s)) if s.state == PlayerState::Idle && !s.error.is_empty() => {
+                    (trf("Không phát được: {0}", &[s.error.clone()]), Color32::from_rgb(240, 110, 100))
+            }
             Some(Ok(s)) => {
                 let ram = format!("RAM rwp-player: {}", fmt_bytes(s.ram_bytes));
                 let (t, c) = match s.state {
@@ -778,6 +1122,7 @@ impl StudioApp {
         section(ui, |ui| {
             ui.label(RichText::new(tr("Hệ thống")).strong().size(16.0));
             ui.checkbox(&mut self.settings.autostart, tr("Khởi động nền động cùng Windows"));
+            ui.checkbox(&mut self.settings.check_updates, tr("Tự kiểm tra bản cập nhật (mỗi ngày một lần)"));
         });
         section(ui, |ui| {
             ui.label(RichText::new(tr("Màn hình khóa")).strong().size(16.0));
@@ -874,7 +1219,7 @@ impl eframe::App for StudioApp {
                 ui.image((tex.id(), egui::vec2(32.0, 32.0)));
                 ui.label(RichText::new("Sky Wallpaper").size(22.0).strong());
                 ui.add_space(16.0);
-                for (tab, name) in [(Tab::Library, tr("Thư viện")), (Tab::Settings, tr("Cài đặt"))] {
+                for (tab, name) in [(Tab::Library, tr("Thư viện")), (Tab::Samples, tr("Mẫu")), (Tab::Profile, tr("Hồ sơ")), (Tab::Settings, tr("Cài đặt"))] {
                     let on = self.tab == tab;
                     let text = RichText::new(name).strong().color(if on { NIGHT } else { MUTED });
                     let button = egui::Button::new(text)
@@ -886,6 +1231,7 @@ impl eframe::App for StudioApp {
                         self.tab = tab;
                     }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.ui_account(ui));
             });
             ui.add_space(6.0);
         });
@@ -929,9 +1275,23 @@ impl eframe::App for StudioApp {
             ui.add_space(4.0);
         });
 
+        if let Some(code) = self.login_code.clone() {
+            egui::Window::new(tr("Đăng nhập GitHub")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
+                ui.label(tr("Nhập mã này trên trang GitHub vừa mở (đã chép sẵn):"));
+                ui.label(RichText::new(code).size(30.0).strong().monospace());
+                if ui.button(tr("Ẩn")).clicked() {
+                    self.login_code = None;
+                }
+            });
+        }
+
+        self.ui_terms(&ctx);
+
         let middle = egui::Frame::new().fill(NIGHT).inner_margin(18.0);
         egui::CentralPanel::default().frame(middle).show(ui, |ui| match self.tab {
             Tab::Library => self.ui_library(ui),
+            Tab::Samples => self.ui_samples(ui),
+            Tab::Profile => self.ui_profile(ui),
             Tab::Settings => {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.ui_settings(ui));
             }
