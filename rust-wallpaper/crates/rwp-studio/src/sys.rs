@@ -164,3 +164,14 @@ pub fn relaunch_as_admin(args: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Mở địa chỉ https bằng trình duyệt mặc định (eframe ở đây không bật tính năng mở link).
+pub fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    let url_w = wide(url);
+    unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(url_w.as_ptr()), PCWSTR::null(), None, SW_SHOWNORMAL);
+    }
+}

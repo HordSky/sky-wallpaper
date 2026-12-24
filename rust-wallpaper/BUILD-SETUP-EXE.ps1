@@ -8,8 +8,25 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 Set-Location $root
 
+# Client ID cua GitHub App: lay tu bien moi truong hoac tep da luu; sai thi hoi 1 lan roi luu lai.
+$idFile = Join-Path $HOME "sky-client-id.txt"
+$pattern = '^(Iv|Ov)[A-Za-z0-9.]{14,}$'
+$id = "$env:SKY_GH_CLIENT_ID".Trim()
+if (($id -notmatch $pattern -or $id -match '\.\.|x{6}') -and (Test-Path $idFile)) {
+    $id = "$(Get-Content $idFile -Raw)".Trim()
+}
+if ($id -notmatch $pattern -or $id -match '\.\.|x{6}') {
+    $id = "$(Read-Host 'Dan Client ID cua GitHub App (bat dau bang Iv)')".Trim()
+    if ($id -notmatch $pattern -or $id -match '\.\.|x{6}') {
+        throw "Client ID khong dung. Lay o GitHub > Settings > Developer settings > GitHub Apps > sky wallpaper."
+    }
+}
+Set-Content -Path $idFile -Value $id
+$env:SKY_GH_CLIENT_ID = $id
+
 Write-Host "== 1/3 Build rwp-studio, rwp-player (release) ==" -ForegroundColor Cyan
 cargo build --release -p rwp-studio -p rwp-player
+if ($LASTEXITCODE -ne 0) { throw "cargo build loi, dung lai (khong dong goi ban cu)." }
 
 $bin = Join-Path $root "target\release"
 $out = Join-Path $root "SkyWallpaper-1.0.3-setup.exe"
@@ -29,6 +46,7 @@ if (-not $makensis) {
     throw "Khong tim thay makensis trong PATH. Cai NSIS: winget install NSIS.NSIS  (roi mo lai PowerShell)"
 }
 makensis "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" $nsi
+if ($LASTEXITCODE -ne 0) { throw "makensis loi, khong tao duoc bo cai." }
 
 Write-Host "== 3/3 Xong ==" -ForegroundColor Green
 Write-Host "File cai dat: $out"

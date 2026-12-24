@@ -61,13 +61,25 @@ fn request(verb: &str, url: &str, extra: &str, data: &[u8]) -> Result<Vec<u8>, S
         if req.0.is_null() {
             return Err(err(windows::core::Error::from_thread()));
         }
+        // Apps Script trả 302 sau POST: không để WinHTTP tự theo, tự đọc Location rồi GET.
+        let inbox_post = verb == "POST" && url == INBOX;
+        if inbox_post {
+            WinHttpSetOption(Some(req.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes())).map_err(err)?;
+        }
         let headers = wide(&format!("Accept: application/json\r\n{extra}"));
         WinHttpSendRequest(req.0, Some(&headers[..headers.len() - 1]), Some(data.as_ptr() as *const c_void), data.len() as u32, data.len() as u32, 0).map_err(err)?;
         WinHttpReceiveResponse(req.0, std::ptr::null_mut()).map_err(err)?;
         let (mut code, mut len) = (0u32, 4u32);
         WinHttpQueryHeaders(req.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut code as *mut u32 as *mut c_void), &mut len, std::ptr::null_mut()).map_err(err)?;
+        if inbox_post && matches!(code, 301..=303) {
+            let mut location = vec![0u16; 4096];
+            let mut bytes = (location.len() * 2) as u32;
+            WinHttpQueryHeaders(req.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(location.as_mut_ptr() as *mut c_void), &mut bytes, std::ptr::null_mut()).map_err(err)?;
+            let next = String::from_utf16_lossy(&location[..bytes as usize / 2]);
+            return http(&next, None);
+        }
         if code != 200 && code != 201 {
-            return Err(format!("HTTP {code}"));
+            return Err(format!("HTTP {code} ({host})"));
         }
         let mut out = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
@@ -198,10 +210,19 @@ struct Token {
     error: Option<String>,
 }
 
+/// GitHub trả 404 khi Client ID không tồn tại (vd. build với chữ mẫu "Iv23...").
+fn auth_err(e: String) -> String {
+    if e.starts_with("HTTP 404") {
+        "Client ID của bản build này không đúng, hãy build lại".into()
+    } else {
+        e
+    }
+}
+
 /// Device Flow: `show` nhận mã để hiện lên màn hình; trả về tên tài khoản.
 pub fn login(show: impl FnOnce(String)) -> Result<String, String> {
     let id = CLIENT_ID.filter(|s| !s.is_empty()).ok_or("Bản build này chưa có Client ID (SKY_GH_CLIENT_ID)")?;
-    let dev: Device = json("https://github.com/login/device/code", Some(&format!("client_id={id}")))?;
+    let dev: Device = json("https://github.com/login/device/code", Some(&format!("client_id={id}"))).map_err(auth_err)?;
     show(dev.user_code.clone());
     let body = format!("client_id={id}&device_code={}&grant_type=urn:ietf:params:oauth:grant-type:device_code", dev.device_code);
     let mut wait = dev.interval.max(5);
@@ -255,7 +276,12 @@ struct SampleList {
 }
 
 pub fn samples() -> Result<Vec<Sample>, String> {
-    Ok(json::<SampleList>(SAMPLES, None)?.samples)
+    // Chưa duyệt video nào thì main chưa có samples.json: coi là danh sách trống.
+    match json::<SampleList>(SAMPLES, None) {
+        Ok(list) => Ok(list.samples),
+        Err(e) if e.starts_with("HTTP 404") => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn download_sample(s: &Sample) -> Result<PathBuf, String> {
@@ -331,7 +357,7 @@ fn valid_token() -> Result<String, String> {
     }
     let id = CLIENT_ID.ok_or(AGAIN)?;
     let body = format!("client_id={id}&grant_type=refresh_token&refresh_token={refresh}");
-    let t: Token = json("https://github.com/login/oauth/access_token", Some(&body))?;
+    let t: Token = json("https://github.com/login/oauth/access_token", Some(&body)).map_err(auth_err)?;
     let access = t.access_token.ok_or(AGAIN)?;
     store_token(&access, &t.refresh_token.unwrap_or_default())?;
     Ok(access)
@@ -421,17 +447,19 @@ pub fn submit(path: &Path) -> Result<(), String> {
         return Err("Video phải nhỏ hơn 50 MB".into());
     }
     let agreed = terms_accepted().ok_or("Chưa đồng ý điều khoản")?;
-    let token = valid_token()?;
-    let thumbs = thumbnails(path)?;
+    let token = valid_token().map_err(|e| format!("Đăng nhập: {e}"))?;
+    let thumbs = thumbnails(path).map_err(|e| format!("Đọc video: {e}"))?;
     let video = std::fs::read(path).map_err(|e| e.to_string())?;
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let start = inbox(serde_json::json!({
         "action": "begin", "github_token": token, "name": name, "size": video.len(),
         "thumbs": thumbs, "agreed_at": agreed,
-    }))?;
+    }))
+    .map_err(|e| format!("Xin link tải: {e}"))?;
     let url = start.upload_url.ok_or("Thiếu link tải lên")?;
-    request("PUT", &url, "Content-Type: video/mp4\r\n", &video)?;
-    inbox(serde_json::json!({ "action": "finish", "github_token": token, "id": start.id }))?;
+    request("PUT", &url, "Content-Type: video/mp4\r\n", &video).map_err(|e| format!("Tải lên Drive: {e}"))?;
+    inbox(serde_json::json!({ "action": "finish", "github_token": token, "id": start.id }))
+        .map_err(|e| format!("Tạo bài chờ duyệt: {e}"))?;
     Ok(())
 }
 

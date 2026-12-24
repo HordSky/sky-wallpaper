@@ -457,14 +457,19 @@ impl StudioApp {
                 }
                 UiMsg::LoginCode(code) => {
                     ctx.copy_text(code.clone());
-                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/login/device"));
+                    crate::sys::open_url("https://github.com/login/device");
                     self.login_code = Some(code);
                 }
                 UiMsg::LoggedIn(r) => {
                     self.logging_in = false;
                     self.login_code = None;
                     match r {
-                        Ok(name) => self.user = Some(name),
+                        Ok(name) => {
+                            self.user = Some(name);
+                            if matches!(self.notice, Some((_, true))) {
+                                self.notice = None;
+                            }
+                        }
                         Err(e) => self.set_notice(e, true),
                     }
                 }
@@ -493,6 +498,9 @@ impl StudioApp {
                     match r {
                         Ok(()) => self.set_notice(tr("Đã gửi. Video đang chờ duyệt."), false),
                         Err(e) => {
+                            if e.contains("Cần đăng nhập GitHub lại") {
+                                online::logout();
+                            }
                             if !online::has_token() {
                                 self.user = None;
                             }
@@ -590,6 +598,8 @@ impl StudioApp {
             return;
         }
         self.logging_in = true;
+        // Hiện cửa sổ ngay để thấy nút bấm có tác dụng; mã thật về sau.
+        self.login_code = Some("…".into());
         self.spawn(ctx, |tx, ctx| {
             let show = tx.clone();
             let r = online::login(move |code| {
@@ -662,7 +672,9 @@ impl StudioApp {
                         }
                     }
                     ui.label(RichText::new(format!("@{login}")).color(MUTED));
-                    ui.hyperlink_to(tr("Mở trang GitHub"), format!("https://github.com/{login}"));
+                    if ui.link(tr("Mở trang GitHub")).clicked() {
+                        crate::sys::open_url(&format!("https://github.com/{login}"));
+                    }
                 });
             });
             if let Err(e) = data {
@@ -1279,6 +1291,9 @@ impl eframe::App for StudioApp {
             egui::Window::new(tr("Đăng nhập GitHub")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
                 ui.label(tr("Nhập mã này trên trang GitHub vừa mở (đã chép sẵn):"));
                 ui.label(RichText::new(code).size(30.0).strong().monospace());
+                if ui.button(tr("Mở trang GitHub")).clicked() {
+                    crate::sys::open_url("https://github.com/login/device");
+                }
                 if ui.button(tr("Ẩn")).clicked() {
                     self.login_code = None;
                 }
@@ -1291,7 +1306,13 @@ impl eframe::App for StudioApp {
         egui::CentralPanel::default().frame(middle).show(ui, |ui| match self.tab {
             Tab::Library => self.ui_library(ui),
             Tab::Samples => self.ui_samples(ui),
-            Tab::Profile => self.ui_profile(ui),
+            Tab::Profile => {
+                if let Some((text, is_err)) = &self.notice {
+                    let color = if *is_err { Color32::from_rgb(240, 110, 100) } else { Color32::from_rgb(120, 210, 150) };
+                    ui.colored_label(color, text);
+                }
+                self.ui_profile(ui);
+            }
             Tab::Settings => {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.ui_settings(ui));
             }
