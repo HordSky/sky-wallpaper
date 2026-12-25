@@ -1121,66 +1121,74 @@ impl StudioApp {
         }
         let busy = self.downloading || self.job.is_some();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for s in &list {
-                    card(false).show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(220.0);
-                            let size = egui::vec2(220.0, 124.0);
-                            match self.thumbs.get(&s.thumb) {
-                                Some(t) => {
-                                    ui.add(egui::Image::new(t).fit_to_exact_size(size).corner_radius(12.0));
+            let gap = 12.0;
+            let avail = ui.available_width();
+            let cols = ((avail + gap) / (250.0 + gap)).floor().max(1.0) as usize;
+            let card_w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            let inner_w = (card_w - 30.0).max(160.0);
+            let size = egui::vec2(inner_w, (inner_w * 9.0 / 16.0).floor());
+            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            for row in list.chunks(cols) {
+                ui.horizontal(|ui| {
+                    for s in row {
+                        card(false).show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(inner_w);
+                                match self.thumbs.get(&s.thumb) {
+                                    Some(t) => {
+                                        ui.add(egui::Image::new(t).fit_to_exact_size(size).corner_radius(12.0));
+                                    }
+                                    None => {
+                                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                        ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(90));
+                                    }
                                 }
-                                None => {
-                                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                                    ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(90));
+                                ui.add(egui::Label::new(RichText::new(&s.name).strong()).truncate());
+                                if s.author.is_empty() {
+                                    ui.label(RichText::new(&s.license).small().color(MUTED));
+                                } else {
+                                    self.want_person(&ctx, &s.author);
+                                    if self.person_row(ui, &s.author).clicked() {
+                                        self.viewing = Some(s.author.clone());
+                                    }
                                 }
-                            }
-                            ui.add(egui::Label::new(RichText::new(&s.name).strong()).truncate());
-                            if s.author.is_empty() {
-                                ui.label(RichText::new(&s.license).small().color(MUTED));
-                            } else {
-                                self.want_person(&ctx, &s.author);
-                                if self.person_row(ui, &s.author).clicked() {
-                                    self.viewing = Some(s.author.clone());
-                                }
-                            }
-                            let id = online::sample_id(&s.url).to_owned();
-                            ui.horizontal(|ui| {
-                                let mine = self.user.is_some() && self.stats.mine.contains(&id);
-                                let color = if mine { Color32::from_rgb(255, 95, 120) } else { MUTED };
-                                let heart = RichText::new(format!("♥ {}", self.stats.likes.get(&id).copied().unwrap_or(0))).color(color);
-                                if ui.add_enabled(!self.liking.contains(&id), egui::Button::new(heart)).clicked() {
-                                    if self.user.is_none() || !online::has_token() {
+                                let id = online::sample_id(&s.url).to_owned();
+                                ui.horizontal(|ui| {
+                                    let mine = self.user.is_some() && self.stats.mine.contains(&id);
+                                    let color = if mine { Color32::from_rgb(255, 95, 120) } else { MUTED };
+                                    let heart = RichText::new(format!("♥ {}", self.stats.likes.get(&id).copied().unwrap_or(0))).color(color);
+                                    if ui.add_enabled(!self.liking.contains(&id), egui::Button::new(heart)).clicked() {
+                                        if self.user.is_none() || !online::has_token() {
+                                            self.start_login(&ctx);
+                                        } else {
+                                            let (id, on) = (id.clone(), !mine);
+                                            self.apply_like(&id, on); // đổi ngay, máy chủ trả lời sau
+                                            self.liking.insert(id.clone());
+                                            self.spawn(&ctx, move |tx, _| {
+                                                let r = online::set_like(&id, on);
+                                                let _ = tx.send(UiMsg::Liked(id, on, r));
+                                            });
+                                        }
+                                    }
+                                    ui.label(RichText::new(format!("↓ {}", self.stats.downloads.get(&id).copied().unwrap_or(0))).color(MUTED));
+                                });
+                                if ui.add_enabled(!busy, apply_button(&tr("Thêm"), false)).clicked() {
+                                    if self.user.is_none() {
+                                        self.set_notice(tr("Hãy đăng nhập GitHub để thêm video mẫu."), false);
                                         self.start_login(&ctx);
                                     } else {
-                                        let (id, on) = (id.clone(), !mine);
-                                        self.apply_like(&id, on); // đổi ngay, máy chủ trả lời sau
-                                        self.liking.insert(id.clone());
+                                        self.downloading = true;
+                                        let sample = s.clone();
                                         self.spawn(&ctx, move |tx, _| {
-                                            let r = online::set_like(&id, on);
-                                            let _ = tx.send(UiMsg::Liked(id, on, r));
+                                            let _ = tx.send(UiMsg::Downloaded(online::download_sample(&sample)));
                                         });
                                     }
                                 }
-                                ui.label(RichText::new(format!("↓ {}", self.stats.downloads.get(&id).copied().unwrap_or(0))).color(MUTED));
                             });
-                            if ui.add_enabled(!busy, apply_button(&tr("Thêm"), false)).clicked() {
-                                if self.user.is_none() {
-                                    self.set_notice(tr("Hãy đăng nhập GitHub để thêm video mẫu."), false);
-                                    self.start_login(&ctx);
-                                } else {
-                                    self.downloading = true;
-                                    let sample = s.clone();
-                                    self.spawn(&ctx, move |tx, _| {
-                                        let _ = tx.send(UiMsg::Downloaded(online::download_sample(&sample)));
-                                    });
-                                }
-                            }
                         });
-                    });
-                }
-            });
+                    }
+                });
+            }
         });
         if self.downloading {
             ui.label(tr("Đang tải…"));
