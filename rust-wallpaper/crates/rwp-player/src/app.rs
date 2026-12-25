@@ -159,7 +159,7 @@ pub struct App {
     video: Option<Video>,
     vgfx: Option<VideoGfx>,
     info: Option<Info>,
-    window: Option<HWND>,
+    windows: Vec<HWND>,
     gfx: Option<Gfx>,
     state: PlayerState,
     manual_pause: bool,
@@ -173,6 +173,8 @@ pub struct App {
     next_trim: i64,
     retry_at: i64,
     last_error: Option<String>,
+    /// Số lần liên tiếp không bắt đầu phát được.
+    failures: u32,
     use_dcomp: bool,
     own_pid: u32,
     metrics: Option<Metrics>,
@@ -217,7 +219,7 @@ impl App {
             video: None,
             vgfx: None,
             info: None,
-            window: None,
+            windows: Vec::new(),
             gfx: None,
             state: PlayerState::Idle,
             manual_pause: false,
@@ -230,6 +232,7 @@ impl App {
             next_trim: now + ms_to_qpc(30_000),
             retry_at: 0,
             last_error: None,
+            failures: 0,
             use_dcomp,
             own_pid: unsafe { GetCurrentProcessId() },
             metrics: opts.measure.then(|| {
@@ -288,18 +291,24 @@ impl App {
                     Ok(()) => {
                         self.state = PlayerState::Playing;
                         self.last_error = None;
+                        self.failures = 0;
                         log("Trạng thái: đang phát");
                         trim_memory();
                     }
                     Err(e) => {
                         // Chỉ ghi khi lỗi đổi, tránh spam log mỗi 3 giây.
                         if self.last_error.as_deref() != Some(e.as_str()) {
-                            log(&format!("Không bắt đầu phát được: {e} (sẽ thử lại mỗi 3 giây)"));
+                            log(&format!("Không bắt đầu phát được: {e} (thử lại mỗi 3 giây, tối đa 10 lần)"));
                         }
                         self.last_error = Some(e);
                         self.stop_surface();
                         self.state = PlayerState::Idle;
-                        self.retry_at = now + ms_to_qpc(3000);
+                        // Lỗi kéo dài (driver/GPU): thôi thử, chờ người dùng áp dụng lại hoặc màn hình đổi.
+                        self.failures += 1;
+                        self.retry_at = if self.failures >= 10 { i64::MAX } else { now + ms_to_qpc(3000) };
+                        if self.failures == 10 {
+                            log("Dừng thử lại sau 10 lần không phát được");
+                        }
                     }
                 }
             }
@@ -330,9 +339,9 @@ impl App {
         self.rearm();
     }
 
-    /// Nhả toàn bộ tài nguyên GPU + file handle và ẩn cửa sổ nền.
+    /// Nhả toàn bộ tài nguyên GPU + file handle và ẩn các cửa sổ nền.
     fn stop_surface(&mut self) {
-        if let Some(w) = self.window {
+        for &w in &self.windows {
             unsafe {
                 let _ = ShowWindow(w, SW_HIDE);
             }
@@ -353,7 +362,7 @@ impl App {
 
     /// Hủy phần GPU nhưng giữ hình nền (mất thiết bị, đổi màn hình).
     fn drop_gfx(&mut self) {
-        if let Some(w) = self.window {
+        for &w in &self.windows {
             unsafe {
                 let _ = ShowWindow(w, SW_HIDE);
             }
@@ -363,20 +372,45 @@ impl App {
         self.video = None; // trạng thái giải mã gắn với decoder cũ nên phải bỏ; nạp lại khi bắt đầu phát
     }
 
-    fn ensure_window(&mut self) -> Result<(HWND, i32, i32, desktop::Layout), String> {
-        let rect = desktop::primary_rect();
-        let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
-        let valid = self.window.map(|h| unsafe { IsWindow(Some(h)).as_bool() }).unwrap_or(false);
-        let hwnd = if valid {
-            self.window.unwrap()
+    fn ensure_windows(&mut self, all: bool) -> Result<(Vec<(HWND, u32, u32)>, desktop::Layout), String> {
+        let monitors = if all {
+            desktop::all_monitors()
         } else {
-            let h = desktop::create_window(w, h)?;
-            self.window = Some(h);
-            h
+            vec![desktop::Monitor {
+                rect: desktop::primary_rect(),
+                is_primary: true,
+            }]
         };
+        // Giữ lại các cửa sổ còn hợp lệ; hủy cửa sổ thừa khi rút màn hình hoặc tắt đồng bộ.
+        self.windows.retain(|h| unsafe { IsWindow(Some(*h)).as_bool() });
+        while self.windows.len() > monitors.len() {
+            if let Some(h) = self.windows.pop() {
+                unsafe {
+                    let _ = DestroyWindow(h);
+                }
+            }
+        }
+        while self.windows.len() < monitors.len() {
+            let m = monitors[self.windows.len()];
+            let (w, h) = (m.rect.right - m.rect.left, m.rect.bottom - m.rect.top);
+            let hwnd = desktop::create_window(w, h)?;
+            self.windows.push(hwnd);
+        }
         let target: Target = desktop::find_target()?;
-        desktop::attach(hwnd, &target, rect)?;
-        Ok((hwnd, w, h, target.layout))
+        let mut out = Vec::with_capacity(monitors.len());
+        for (&hwnd, m) in self.windows.iter().zip(monitors.iter()) {
+            desktop::attach(hwnd, &target, m.rect)?;
+            let w = (m.rect.right - m.rect.left).max(1) as u32;
+            let h = (m.rect.bottom - m.rect.top).max(1) as u32;
+            out.push((hwnd, w, h));
+        }
+        Ok((out, target.layout))
+    }
+
+    fn ensure_window(&mut self) -> Result<(HWND, i32, i32, desktop::Layout), String> {
+        let (wins, layout) = self.ensure_windows(false)?;
+        let (hwnd, w, h) = wins[0];
+        Ok((hwnd, w as i32, h as i32, layout))
     }
 
     fn start_playing(&mut self) -> Result<(), String> {
@@ -414,13 +448,17 @@ impl App {
             let v = self.video.as_ref().unwrap();
             (v.width, v.height, v.coded_w, v.coded_h, v.is_hevc())
         };
-        let (hwnd, w, h, layout) = self.ensure_window()?;
+        let (targets, layout) = self.ensure_windows(self.settings.sync_all_monitors)?;
         let mut vg = VideoGfx::new(cw, ch, is_hevc)?;
         // Đúng thứ tự đã kiểm chứng ở rwp-dxvatest: giải mã khung đầu, rồi mới tạo swapchain và hiện.
         let idx = self.frame_index();
         let surface = vg.advance(self.video.as_mut().unwrap(), idx)?;
-        vg.bind(hwnd, w as u32, h as u32, vw, vh)?;
-        log(&format!("Bề mặt sẵn sàng: kiểu desktop {layout:?}, {}", vg.description));
+        vg.bind_many(&targets, vw, vh)?;
+        log(&format!(
+            "Bề mặt sẵn sàng: kiểu desktop {layout:?}, {} màn hình, {}",
+            targets.len(),
+            vg.description
+        ));
         match vg.present(surface) {
             Ok(_) => {}
             Err(GfxError::DeviceLost) => return Err("thiết bị đồ họa bị mất".into()),
@@ -429,8 +467,10 @@ impl App {
         self.video.as_mut().unwrap().mark_shown(surface);
         self.vgfx = Some(vg);
         self.last_frame = Some(idx);
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        for (hwnd, _, _) in targets {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNA);
+            }
         }
         Ok(())
     }
@@ -638,6 +678,7 @@ impl App {
                         log("Explorer khởi động lại: gắn lại tray và cửa sổ nền");
                         tray::add(self.main_hwnd, self.icon);
                         self.destroy_window();
+                        self.failures = 0;
                         self.retry_at = 0;
                         self.sync_state();
                     }
@@ -646,6 +687,7 @@ impl App {
                         if self.has_surface() {
                             self.drop_gfx();
                             self.state = PlayerState::Idle;
+                            self.failures = 0;
                             self.retry_at = 0;
                             self.sync_state();
                         }
@@ -670,7 +712,7 @@ impl App {
 
     fn destroy_window(&mut self) {
         self.stop_surface();
-        if let Some(w) = self.window.take() {
+        for w in self.windows.drain(..) {
             unsafe {
                 let _ = DestroyWindow(w);
             }
@@ -716,6 +758,7 @@ impl App {
         self.elapsed_100ns = 0;
         self.manual_pause = false;
         self.state = PlayerState::Idle;
+        self.failures = 0;
         self.retry_at = 0;
         self.last_error = None;
         self.sync_state();
@@ -745,7 +788,19 @@ impl App {
                 Err(message) => IpcResponse::Error { message },
             },
             IpcCommand::UpdateSettings { settings } => {
-                self.settings = settings.normalized();
+                let next = settings.normalized();
+                let sync_changed = self.settings.sync_all_monitors != next.sync_all_monitors;
+                self.settings = next;
+                if sync_changed && self.has_surface() {
+                    log(&format!(
+                        "Chế độ đồng bộ màn hình đổi thành {}; khởi tạo lại bề mặt",
+                        self.settings.sync_all_monitors
+                    ));
+                    self.drop_gfx();
+                    self.state = PlayerState::Idle;
+                    self.failures = 0;
+                    self.retry_at = 0;
+                }
                 self.sync_state();
                 self.reset_clock();
                 IpcResponse::Ok
@@ -762,6 +817,7 @@ impl App {
                 frame: self.last_frame.unwrap_or(0),
                 frame_count: self.info.map(|i| i.frame_count).unwrap_or(0),
                 codec: self.info.map(|i| i.codec.to_string()).unwrap_or_default(),
+                error: self.last_error.clone().unwrap_or_default(),
                 exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             }),
             IpcCommand::Shutdown => {

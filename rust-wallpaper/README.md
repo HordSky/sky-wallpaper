@@ -1,130 +1,147 @@
 # Sky Wallpaper
 
-Hình nền động cho Windows 11 (24H2+ và ReviOS 11 26.10), viết 100% Rust, **không FFmpeg / WebView / Electron**.
+A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as your desktop background using the GPU video decoder, with memory usage far below other live-wallpaper apps — typically a few megabytes, not hundreds.
 
-```
-rust-wallpaper/
-├── Cargo.toml                 # workspace + profile release (lto, panic=abort, strip)
-├── build_and_run.bat          # kiểm tra Rust, build release, mở Studio
-├── crates/
-│   ├── rwp-common/            # định dạng .rwp, settings.json, giao thức Named Pipe
-│   ├── rwp-compiler/          # MP4 -> .rwp (Media Foundation + nén BC1 đa luồng bằng rayon)
-│   ├── rwp-player/            # daemon nền: Win32 + D3D11 + DirectComposition + tray + IPC
-│   └── rwp-studio/            # giao diện egui/eframe (bấm X = thoát hẳn)
-└── prebuilt/                  # (nếu có) 2 file .exe dựng sẵn để chạy thử nhanh
-```
+## Table of contents
 
-## Build và chạy
+- [Why Sky Wallpaper](#why-sky-wallpaper)
+- [Features](#features)
+- [System requirements](#system-requirements)
+- [Installation](#installation)
+- [How to use it](#how-to-use-it)
+- [How the low memory usage works](#how-the-low-memory-usage-works)
+- [Building from source](#building-from-source)
+- [FAQ](#faq)
+- [Status / roadmap](#status--roadmap)
+- [License](#license)
 
-PowerShell, trong thư mục này:
+## Why Sky Wallpaper
+
+Most live-wallpaper apps keep a large, general-purpose render engine resident in memory the entire time, even when all they're actually doing is looping a video clip. That engine usually brings along a browser renderer, a scripting runtime, a physics/particle system, or all three — useful for interactive wallpapers, but pure overhead for the common case of "just play this video on my desktop."
+
+Sky Wallpaper's background player is a minimal, purpose-built Win32 process built directly on DXVA2/Media Foundation. It does exactly one job: decode a pre-converted, GPU-ready video and present each frame to the desktop. There is no browser engine, no general scripting runtime, no physics engine, and no extra compositing layers — which is why its memory footprint is measured in single-digit megabytes instead of tens or hundreds.
+
+| App | Typical RAM (background/player process) |
+|---|---|
+| Wallpaper Engine | ~20–60 MB |
+| Lively Wallpaper | ~150–330 MB |
+| **Sky Wallpaper** | **~3–7 MB** |
+
+Notes on that table:
+- The Wallpaper Engine / Lively figures are commonly reported public numbers for those apps, not measured side-by-side on the identical machine in this repo — treat them as context for scale, not a controlled lab benchmark.
+- The Sky Wallpaper number was measured on one developer machine with a few test videos (about 3 MB to 7 MB depending on the video). It has not yet been measured across many machines or at every resolution and frame rate.
+
+## Features
+
+- **Add any video as wallpaper.** Pick an `.mp4`, `.mkv`, or other video file Windows can decode, and Sky Wallpaper converts it once into a GPU-ready format (H.264 or H.265). The converted copy — not the original file — is what gets played on loop as your desktop background, so playback is smooth and cheap on CPU regardless of the source file's original codec or container.
+- **Resolution control.** Convert at 720p, 1080p, 2K, 4K, or set a custom resolution. Higher resolutions look sharper on large/high-DPI monitors but use more disk space per video. H.265 produces smaller files than H.264 at the same resolution and quality; if your PC's GPU can't encode H.265, the converter automatically falls back to H.264 so conversion still succeeds.
+- **Adjustable playback frame rate.** Choose 15, 30, or 60 FPS for playback. Lower frame rates reduce CPU/GPU load, which is useful on laptops running on battery or on lower-powered machines.
+- **Library management.** Every video you've converted shows up in the Library tab with its resolution, codec, frame rate, duration, and disk space used. You can:
+  - Switch which one is active as your current wallpaper with a single click ("In use").
+  - Delete a single wallpaper you no longer want, freeing its disk space immediately (the app shows you how much space was freed).
+  - Delete all converted data at once if you want to start fresh.
+- **Transparent about disk and memory usage.** The Library screen shows total disk space in use and where the cache folder lives on disk (`%LOCALAPPDATA%\RustWallpaper\cache`). The status bar at the bottom of the window shows the current playback frame position and the background player's live RAM usage in real time — the number isn't just a marketing claim, you can watch it yourself while it's running.
+- **English / Vietnamese interface.** Switch the display language from Settings at any time; takes effect immediately.
+- **Runs as a separate background process.** The video player that actually renders the wallpaper is a different, lightweight process from the Studio window you interact with. Closing the Studio UI does not stop the wallpaper — it keeps playing in the background using its own small footprint.
+- **No administrator rights required.** The installer installs to your user profile (`%LOCALAPPDATA%\Programs\Sky Wallpaper`), so it works on managed/restricted Windows accounts too.
+
+## System requirements
+
+- Windows 10 or Windows 11, 64-bit.
+- A GPU with hardware video decode support (practically any GPU from the last decade qualifies; this is the same decoder Windows itself uses to play video).
+- No specific RAM/CPU minimums beyond what's needed to run Windows itself — the app's own footprint is a few megabytes.
+
+## Installation
+
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.0.2-setup.exe`.
+2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
+3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
+4. Go to **Library → Add video...**, pick a video file from your PC.
+5. Choose the target resolution and max FPS (or use the defaults) and confirm. The app converts the video once — this can take anywhere from a few seconds to a couple of minutes depending on the video's length and your chosen resolution.
+6. Once conversion finishes, the video is applied as your desktop wallpaper automatically and marked "In use" in the Library.
+
+## How to use it
+
+- **Switch wallpapers:** open Library, click "In use" on any other converted video in your list to make it the active wallpaper.
+- **Free up disk space:** click "Delete" on a video you no longer want, or "Delete all data" to clear everything in the cache folder and start over.
+- **Change playback smoothness vs. battery life:** go to Settings → Playback frame rate, pick 15/30/60 FPS.
+- **Change quality vs. disk space for future conversions:** go to Settings → Conversion resolution.
+- **Change the app's display language:** go to Settings → Language.
+- **Check it's actually running and how much it's using:** look at the status bar at the bottom of the Studio window, or open Task Manager and search "sky" — you should see `Sky Wallpaper - Background` as a separate process from the Studio window.
+
+## How the low memory usage works
+
+The architecture that gets Sky Wallpaper's memory down to single-digit megabytes:
+
+1. **Conversion happens once, up front**, not on every playback. When you add a video, it's transcoded immediately into a GPU-friendly H.264/H.265 stream sized to your target resolution. All the expensive work (decoding the original container/codec, scaling, re-encoding) happens during this one-time conversion step, not during normal playback.
+2. **The player is a dedicated, minimal process.** `rwp-player` does nothing except open the converted video via Media Foundation/DXVA2 (Windows' own hardware video decode APIs) and present the decoded frames directly — no browser engine, no scripting runtime, no general-purpose UI toolkit loaded into that process.
+3. **The Studio UI is a separate process.** The window you interact with to manage your library and settings is a different process from the one actually rendering your wallpaper. You can close the Studio window to get it out of your way, and the wallpaper keeps playing from the lightweight player process alone.
+4. **Decoding is GPU-accelerated**, so the CPU and system RAM aren't doing the heavy lifting of video decode — that work happens on dedicated hardware on your GPU, which is also why CPU usage stays low (around 1% in Task Manager during testing) even while actively playing video.
+
+## Building from source
+
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.0.2.zip` on the [Releases](../../releases) page) and directly in this repository.
+
+Requirements:
+- [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
+- [NSIS](https://nsis.sourceforge.io/) (Nullsoft Scriptable Install System), only needed if you want to produce the `.exe` installer rather than just the raw binaries. Installable via `winget install NSIS.NSIS`.
+
+Build steps (PowerShell, from the repository root):
 
 ```powershell
-.\build_and_run.bat
-# hoặc thủ công:
-cargo build --release --workspace
-Start-Process .\target\release\rwp-studio.exe
+cargo build --release -p rwp-studio -p rwp-player
 ```
 
-Cần Rust (`winget install Rustlang.Rustup`) và một trong hai:
+This produces `rwp-studio.exe` and `rwp-player.exe` under `target\release\`. To also produce the installer:
 
-* toolchain **MSVC** + *Visual Studio Build Tools* (workload "Desktop development with C++"): `rustup default stable-x86_64-pc-windows-msvc`;
-* toolchain **GNU** + MinGW-w64 trong PATH (cần `as`, `gcc`, `dlltool`), ví dụ qua MSYS2:
-  ```powershell
-  winget install --id MSYS2.MSYS2 -e
-  C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm mingw-w64-x86_64-toolchain"
-  $env:Path = "C:\msys64\mingw64\bin;" + $env:Path
-  ```
-  Thiếu MinGW sẽ gặp lỗi `dlltool could not create import library ... CreateProcess` (các crate `windows` mới dùng raw-dylib).
+```powershell
+$bin  = (Resolve-Path "target\release").Path
+$icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.0.2-setup.exe"
+& "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
+```
 
-Không muốn build: dùng ngay `prebuilt\rwp-studio.exe` (kèm `rwp-player.exe` cùng thư mục).
-`rwp-player.exe` và `rwp-studio.exe` nằm cùng thư mục `target\release\`.
-Khi build trên Windows, `build.rs` của rwp-player dùng `d3dcompiler_47.dll` của hệ thống để biên dịch `shaders\fullscreen.hlsl`
-sang DXBC rồi nhúng vào exe (`include_bytes!`); lúc chạy không nạp d3dcompiler. Nếu không biên dịch được thì dùng
-`shaders\precompiled\*.cso` có sẵn.
+## FAQ
 
-## Cách dùng
+**Does it work with any video file?**
+Any video Windows itself can decode (via its built-in codecs) can be added — Sky Wallpaper converts it to its own internal format before playback, so the original file's format doesn't need to match what the player understands directly. Audio in the source video is dropped (wallpapers play silently); the converted video must have the same aspect ratio as your chosen target resolution, or the app shows an error asking you to adjust it.
 
-1. Mở `rwp-studio.exe` → **Thêm video…** → chọn MP4. Có thanh %, số khung, dung lượng ước tính và nút **Hủy**.
-2. Vào danh sách **Thư viện** → **Áp dụng**. Đóng Studio bằng nút X: Studio thoát hẳn, `rwp-player` tiếp tục chạy ở khay hệ thống.
-3. Khay hệ thống: nhấp đúp = mở Studio; chuột phải = Mở giao diện / Tạm dừng–Tiếp tục / Thoát hoàn toàn.
-4. **Xóa hết dữ liệu** (màu đỏ): dừng hình nền, đợi player nhả file, xóa sạch `%LOCALAPPDATA%\RustWallpaper\cache`.
+**How long does conversion take?**
+Roughly proportional to the video's length and chosen resolution — as a reference point, an 18.8-second clip converted to 4K/H.265 took under a minute on the developer's machine. Longer videos and higher resolutions take proportionally longer.
 
-### Dung lượng ổ cứng (đánh đổi để tiết kiệm RAM)
+**Does closing the app stop the wallpaper?**
+Closing the Studio window does not stop playback — the wallpaper is driven by a separate background process. Use the Library to switch to a different wallpaper or stop the current one if you want to change what's shown.
 
-Mỗi khung 1080p BC1 = **1.040.384 byte**. Ví dụ: 60 FPS ≈ 62 MB/giây (1 phút ≈ 3,7 GB); 30 FPS ≈ 31 MB/giây; 15 FPS ≈ 15,6 MB/giây.
-Studio cho chọn "FPS tệp" (15/30/60) trước khi chuyển đổi; FPS thực của tệp = min(FPS video gốc, giá trị đã chọn).
-Lúc phát, FPS tối đa = min(cài đặt FPS, FPS của tệp).
+**Why is memory usage so much lower than other wallpaper apps?**
+See [How the low memory usage works](#how-the-low-memory-usage-works) above — in short, no general-purpose render/scripting engine is kept resident; the player process only knows how to decode and present one pre-converted video stream.
 
-## Định dạng `.rwp`
+**Is this open source?**
+Yes, MIT licensed — see [Building from source](#building-from-source).
 
-Header đúng 4096 byte (`RWP1`, version, width, height, fps, frame_count, raw_bc1_size, aligned_frame_size), sau đó
-`frame_count` khung BC1, mỗi khung đúng `aligned_frame_size` (1080p = 1.040.384) byte để đọc bằng `FILE_FLAG_NO_BUFFERING`.
+## Status / roadmap
 
-## Xử lý sự cố
+**In 1.0.2:** a second display path for PCs where applying failed with `CreateDecodeSwapChain` (0x80070057), not yet confirmed on the affected hardware; videos with a different aspect ratio can now be added; long file names are handled; the Visual C++ Redistributable is no longer required.
 
-* Nhật ký player: `%LOCALAPPDATA%\RustWallpaper\player.log` (ghi kiểu cây cửa sổ Desktop tìm được, GPU, chế độ DirectComposition/HWND, lỗi).
-* Studio không mở: xem `%LOCALAPPDATA%\RustWallpaper\studio-error.log` (thường là thiếu OpenGL).
-* Hình nền không hiện / bị đen: tạo tệp rỗng `%LOCALAPPDATA%\RustWallpaper\no-dcomp` (hoặc chạy `rwp-player.exe --no-dcomp`) để dùng swapchain HWND thay cho DirectComposition, rồi thoát player từ khay và chạy lại.
-* Hard Pause: player kiểm tra cửa sổ foreground (và các cửa sổ top-level còn lại) mỗi 400 ms; khi pause sẽ đóng file `.rwp`, hủy texture/swapchain/device D3D11/DirectComposition và gọi `EmptyWorkingSet`.
+**Shipped in 1.0.1:** fixed videos with spaces or special characters in the file path; the cache folder is now created automatically (fixes an error on fresh installs).
 
-## Trạng thái kiểm thử (trung thực)
+**Shipped in 1.0.0:** video-to-wallpaper conversion (H.264/H.265, multiple resolution presets), adjustable playback frame rate, library management (switch/delete/delete-all), live RAM/frame readout, English/Vietnamese UI, no-admin-required installer.
 
-Đã làm:
-* `cargo build --release --workspace` **biên dịch chéo thành công** (target `x86_64-pc-windows-gnu`, không cảnh báo); 16 unit test (định dạng .rwp, cài đặt, IPC JSON, bộ nén BC1, co giãn, pipeline ghi file, hủy xóa file dở) đều đạt.
-* Chạy `rwp-player.exe` dưới Wine + Xvfb: Named Pipe (GetStatus / UpdateSettings / LoadWallpaper / StopAndUnload / Shutdown), chặn instance thứ hai, đọc file `.rwp` không đệm, nhận diện cây cửa sổ kiểu Win11 24H2 (Progman-con) với Progman giả, vẽ texture BC1 màu đỏ ra đúng màu và icon (SHELLDLL_DefView giả) vẫn nằm trên.
-* Cả hai exe là GUI subsystem; `rwp-player.exe` không tham chiếu `d3dcompiler`.
+**Planned for later versions:** desktop widgets (clock and similar small overlays), weather display, now-playing music info, and a community-contributed skin library.
 
-**Chưa** làm được (không có máy Windows thật ở đây) — cần bạn kiểm tra:
-* Chạy trên Windows 11 24H2 / ReviOS thật: hình nền có hiện sau icon không, DirectComposition trên cửa sổ con của Progman, Hard Pause thật.
-* Giải mã video bằng Windows Media Foundation (MP4 H.264/HEVC) – phần này chỉ biên dịch được, chưa chạy.
-* **Mức RAM < 10 MB chưa được đo.** Bộ nhớ riêng của driver đồ họa/DXGI có thể làm vượt mức này; Studio hiển thị RAM thực (Private Working Set) của player ở thanh trạng thái để bạn đối chiếu.
-* Build bằng toolchain MSVC trên Windows (mới chỉ build bằng toolchain GNU).
+## License
 
-## Bản thử bước 2c: `rwp-nv12test` (chưa giải mã H.264)
+Sky Wallpaper is released under the [MIT License](LICENSE).
 
-Thử rủi ro lớn nhất của đường 2: hiện một mặt NV12 tô sẵn lên desktop, SAU icon, bằng decode swapchain
-(`IDXGIFactoryMedia::CreateDecodeSwapChainForCompositionSurfaceHandle`) gắn vào DirectComposition.
-Dùng lại nguyên `rwp-player/src/desktop.rs` để gắn cửa sổ giống player thật; không sửa mã của player, Studio hay spike.
+Copyright (c) 2026 HordSky
 
-* Chạy: `rwp-nv12test.exe [--seconds N]` (mặc định 25 giây, nhớ thoát `rwp-player` trước). Thoát xong cửa sổ biến mất.
-* Hình thấy được: 8 vạch màu đứng, dải xám chuyển dần ở trên cùng, màu vạch đổi mỗi giây; không được có vạch đỏ ở mép dưới.
-* Kết quả ghi vào `%LOCALAPPDATA%\RustWallpaper\nv12-test.log`: GPU, driver có H264_VLD_NOFGT không, các cấu hình decoder driver báo,
-  biến thể cờ texture nào tạo được decode swapchain, Memory (Private WS) trước và sau khi có swapchain và sau trim.
-* Đã chạy thật trên máy người dùng (AMD Radeon Graphics): decode swapchain gắn DirectComposition thấy 8 vạch màu NẰM SAU icon, PresentBuffer 25/25 lần không lỗi. Có 6 unit test phần tính toán.
+### Credits and third-party software
 
-## `rwp-h264` (bước 2 mục 2 và bước 3a) — đã biên dịch, 26 test đạt
+Sky Wallpaper is built with these open-source libraries. Thanks to their authors:
 
-Thư viện Rust thuần, không phụ thuộc Windows, chạy test được trên Linux:
-
-* Đọc SPS, PPS, slice header; `check()` báo nếu luồng có B-frame, hơn 1 khung tham chiếu, sai kích thước hoặc sai màu.
-* `mp4`: đọc mp4 thuần Rust (SPS/PPS từ avcC, bảng mẫu, cờ điểm vào). Mọi kích thước và vị trí đều được kiểm tra (file từ người khác là dữ liệu không tin cậy). Đã so từng byte với ffmpeg trên hai video do máy người dùng mã hóa.
-* `dxva`: cấu trúc `DXVA_PicParams_H264` (1040 byte), `DXVA_Qmatrix_H264` (224), `DXVA_Slice_H264_Short` (10), đóng gói 1 byte; test đối chiếu từng offset với `sizeof/offsetof` do mingw-gcc tính trên `dxva.h`. Có tính POC (kiểu 0 và 2), theo dõi khung tham chiếu, chọn mặt đích và dựng bộ đệm bitstream slice ngắn (start code 00 00 01, đệm cho tròn 128 byte).
-
-Test: `cargo test -p rwp-h264`. Ví dụ dòng lệnh: `kiemtra` (kiểm tra luồng Annex B), `so_voi_ffmpeg`, `mo_phong`, `xuat_mau`.
-
-## Bản thử bước 3a: `rwp-dxvatest` (giải mã H.264 bằng GPU)
-
-Chạy: `rwp-dxvatest.exe <video.mp4> [--seconds N] [--sync N]` (nhớ thoát `rwp-player` trước). Video là mp4 do `rwp-spike` tạo.
-
-1. Giải mã từng khung bằng D3D11 Video (DXVA, slice ngắn), đọc ngược và so mã Adler-32 với bảng `<tên video>.adler.txt` do `ffmpeg -f framecrc` tạo (có sẵn cho `thu-h264` và `gui-claude` trong `prebuilt\\`). H.264 giải mã chuẩn nên kết quả phải trùng từng bit.
-2. Đo tốc độ giải mã tối đa.
-3. Hiện video sau icon desktop bằng decode swapchain trên chính mảng texture dùng để giải mã (không có bộ đệm BGRA).
-
-Nhật ký: `%LOCALAPPDATA%\\RustWallpaper\\dxva-test.log`.
-
-## Bước 4a/4b: định dạng `.rwp` v2 và `rwp-pack`
-
-`.rwp` v2 (chữ ký `RWP2`) chứa luồng H.264 đã kiểm tra thay cho khung BC1: header 4096 byte (kèm SPS/PPS), các khung liền nhau (đọc tuần tự), bảng chỉ mục ở cuối. Đặc tả đầy đủ ở đầu `crates/rwp-common/src/v2.rs`; v1 (BC1) giữ nguyên. Từ bước 4c player phát được v2.
-
-`rwp-pack.exe` (dòng lệnh, thử đường chuyển đổi; ghi báo cáo vào `<tệp ra>.txt`):
-* `rwp-pack pack <video 16:9> <ra.rwp>`: mã hóa bằng Media Foundation rồi đổi sang v2 (Windows, **chưa chạy thật**).
-* `rwp-pack mp4 <vao.mp4> <ra.rwp>`: chỉ đổi mp4 H.264 đạt yêu cầu (đã kiểm chứng với ffmpeg trên 2 video thật).
-* `rwp-pack info <tep.rwp>`: đọc và kiểm tra toàn bộ tệp.
-
-## Bước 4c/4d: player phát H.264, Studio chọn định dạng (4c đã chạy trên Windows; 4d chưa xác nhận từng phần)
-
-* `rwp-player` tự nhận `.rwp` v1 (BC1) hay v2 (H.264). v2: giải mã bằng GPU (D3D11 Video/DXVA, slice ngắn) rồi hiện bằng decode swapchain, dùng lại phần đã chạy thật của `rwp-dxvatest`. Không dùng Media Foundation. Hard Pause nhả decoder, texture, device và đóng tệp; tiếp tục phát thì nhảy về IDR gần nhất rồi giải mã tới khung cần hiện.
-* `rwp-studio`: chọn **H.264 (nhẹ ổ cứng)** hoặc **BC1 (cũ)** khi thêm video; video không 16:9 ở chế độ H.264 tự chuyển sang BC1 và báo rõ. Thư viện và thanh trạng thái hiện thêm định dạng; thanh trạng thái vẫn hiện Memory thật của player. Nút "Thử H.264" cũ đã bỏ (đã được thay bằng lựa chọn này).
-* Phần thứ tự giải mã (`rwp-player/src/stream.rs`) không đụng GPU nên đã được test trên video thật ở Linux: 13 test đạt cho cả `thu-h264` và `gui-claude`. Trên máy người dùng, player phát file H.264 60 FPS với `--measure`: 60,0 khung/s, 0 khung nhảy, Private WS 1,9 đến 4,7 MB (có trim). Hard Pause và đổi màn hình chưa xác nhận.
-* `--measure` ghi thêm dòng CPU của tiến trình mỗi 5 giây (chưa có số đo thật).
-
+- [windows-rs](https://github.com/microsoft/windows-rs) by Microsoft (MIT / Apache-2.0): Win32, Direct3D and Media Foundation bindings.
+- [egui / eframe](https://github.com/emilk/egui) by Emil Ernerfeldt (MIT / Apache-2.0): the Studio interface.
+- [image](https://github.com/image-rs/image) (MIT / Apache-2.0): image decoding.
+- [rayon](https://github.com/rayon-rs/rayon) (MIT / Apache-2.0): parallel processing.
+- [rfd](https://github.com/PolyMeilex/rfd) (MIT): native file dialogs.
+- [serde](https://github.com/serde-rs/serde) and [serde_json](https://github.com/serde-rs/json) (MIT / Apache-2.0): settings and data formats.
+- [NSIS](https://nsis.sourceforge.io/) (zlib/libpng license): installer.

@@ -92,6 +92,7 @@ pub fn target_text(settings: &AppSettings, mode: ConvMode) -> String {
 }
 
 /// Ước tính dung lượng mỗi giây video (byte) cho đích hiện tại; `None` nếu chưa biết kích thước.
+#[allow(dead_code)]
 pub fn bytes_per_sec(settings: &AppSettings, mode: ConvMode, fps: u32) -> Option<u64> {
     let _ = fps; // giữ tham số để không phải sửa nơi gọi; không còn nhánh BC1 cần fps riêng
     let ConvMode::Gpu = mode;
@@ -306,7 +307,10 @@ pub fn output_path_for(input: &Path) -> PathBuf {
         .unwrap_or_else(|| "video".into())
         .chars()
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.' { c } else { '_' })
+        // Tên quá dài làm đường dẫn tệp tạm vượt giới hạn 260 ký tự của Windows.
+        .take(60)
         .collect();
+    let stem = stem.trim_end_matches([' ', '.']);
     let dir = paths::cache_dir();
     let mut p = dir.join(format!("{stem}.rwp"));
     let mut n = 2;

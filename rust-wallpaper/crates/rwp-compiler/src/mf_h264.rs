@@ -7,7 +7,7 @@ use crate::fallback::{fallback_reason, Stage};
 use crate::h264::{mp4_to_rwp2, H264Progress, H264Summary};
 use crate::hevc::mp4_to_rwp3;
 use crate::mf::{hr_text, split_u64, MfRuntime};
-use crate::source::fit_even_size;
+use crate::source::{fit_even_size, output_size_for};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -156,8 +156,7 @@ fn encode(
         MFCreateAttributes(&mut attr, 1).map_err(media)?;
         let attr = attr.ok_or_else(|| CompileError::Media("MFCreateAttributes thất bại".into()))?;
         attr.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1).map_err(media)?;
-        let src = wide(input);
-        let reader = MFCreateSourceReaderFromURL(PCWSTR(src.as_ptr()), &attr).map_err(|e| {
+        let reader = crate::mf::source_reader_for_path(input, Some(&attr)).map_err(|e| {
             CompileError::Unsupported(format!(
                 "Windows không mở được tệp video này ({}). Hãy dùng MP4 H.264 hoặc cài HEVC Video Extensions.",
                 hr_text(&e)
@@ -174,15 +173,9 @@ fn encode(
             return Err(CompileError::Unsupported(format!("Kích thước video lạ: {sw}x{sh}")));
         }
         let (dw, dh) = match (opts.width, opts.height) {
-            (Some(w), Some(h)) => ((w.clamp(128, 4096) / 2) * 2, (h.clamp(128, 4096) / 2) * 2),
+            (Some(w), Some(h)) => output_size_for(sw, sh, w.clamp(128, 4096), h.clamp(128, 4096)),
             _ => fit_even_size(sw, sh, 4096),
         };
-        let (lhs, rhs) = (u64::from(sw) * u64::from(dh), u64::from(sh) * u64::from(dw));
-        if lhs.abs_diff(rhs) * 100 > rhs {
-            return Err(CompileError::Unsupported(format!(
-                "Video {sw}x{sh} không khớp tỉ lệ đầu ra {dw}x{dh} (sẽ làm méo hình); hãy chọn Tùy chọn → Giữ kích thước gốc hoặc dùng BC1."
-            )));
-        }
 
         let native_rate = native.GetUINT64(&MF_MT_FRAME_RATE).map_err(media)?;
         let (rn, rd) = split_u64(native_rate);
@@ -310,8 +303,7 @@ pub struct VideoCompileResult {
 fn probe_native_size(input: &Path) -> Option<(u32, u32)> {
     let _rt = MfRuntime::new().ok()?;
     unsafe {
-        let wide_p = wide(input);
-        let reader = MFCreateSourceReaderFromURL(PCWSTR(wide_p.as_ptr()), None).ok()?;
+        let reader = crate::mf::source_reader_for_path(input, None).ok()?;
         let native = reader.GetNativeMediaType(VIDEO, 0).ok()?;
         native.GetUINT64(&MF_MT_FRAME_SIZE).map(split_u64).ok()
     }
@@ -331,6 +323,14 @@ fn convert_single(
     cancel: &Arc<AtomicBool>,
     on_progress: &mut impl FnMut(H264Progress),
 ) -> Result<(H264Summary, u32, u32), Failure> {
+    // Thư mục đích (cache) có thể chưa tồn tại trên máy mới: tạo trước khi Sink Writer ghi tệp tạm,
+    // nếu không Windows báo "The system cannot find the path specified" (0x80070003).
+    if let Some(dir) = output.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| Failure {
+            err: CompileError::Io(format!("Không tạo được thư mục {}: {e}", dir.display())),
+            stage: Stage::Input,
+        })?;
+    }
     let mut temp_name = output.as_os_str().to_owned();
     temp_name.push(".enc.mp4");
     let temp = TempFile(PathBuf::from(temp_name));
@@ -398,7 +398,13 @@ pub fn convert_video_gpu(
             }
             let (summary, width, height) =
                 convert_single(input, output, opts, GpuCodec::H264, cancel, &mut on_progress)
-                    .map_err(|f| f.err)?;
+                    .map_err(|f2| match f2.err {
+                        CompileError::Cancelled => CompileError::Cancelled,
+                        e @ (CompileError::Io(_) | CompileError::DiskSpace { .. }) => e,
+                        other => CompileError::Unsupported(format!(
+                            "H.265 lỗi ({why}), đã tự chuyển sang H.264 nhưng cũng lỗi ({other})."
+                        )),
+                    })?;
             Ok(VideoCompileResult { summary, codec: GpuCodec::H264, width, height, note: Some(note) })
         }
     }

@@ -146,7 +146,7 @@ pub fn set_lock_screen_image(image_path: &Path) -> Result<String, String> {
 /// làm xong thì tự thoát, thay vì mở cả cửa sổ Studio dưới quyền admin).
 ///
 /// Hàm này CHƯA được gắn vào nút nào trong giao diện — xem phần "nền động ở màn hình khóa"
-/// trong bàn giao: việc nó sẽ làm sau khi có quyền admin (nạp mã vào LogonUI.exe) chưa viết,
+/// trong ghi chú kỹ thuật: việc nó sẽ làm sau khi có quyền admin (nạp mã vào LogonUI.exe) chưa viết,
 /// vì cách làm duy nhất hiện biết (AppInit_DLLs hoặc Debugger key trong Image File Execution
 /// Options) là đúng kỹ thuật mà phần mềm độc hại hay dùng để bám vào máy, nên dễ bị Windows
 /// Defender chặn và nếu làm sai có thể làm hỏng luôn màn hình đăng nhập.
@@ -163,4 +163,15 @@ pub fn relaunch_as_admin(args: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Mở địa chỉ https bằng trình duyệt mặc định (eframe ở đây không bật tính năng mở link).
+pub fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    let url_w = wide(url);
+    unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(url_w.as_ptr()), PCWSTR::null(), None, SW_SHOWNORMAL);
+    }
 }

@@ -14,7 +14,20 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use windows::core::{Interface, GUID, PCWSTR};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, IStream, COINIT_MULTITHREADED};
+use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+
+/// Mở nguồn khung hình từ đường dẫn thô: Shell mở tệp như API file thường (KHÔNG phân tích URL),
+/// rồi Media Foundation đọc qua byte stream. Dùng chung cho mọi nơi mở video đầu vào.
+pub(crate) unsafe fn source_reader_for_path(
+    path: &Path,
+    attrs: Option<&IMFAttributes>,
+) -> windows::core::Result<IMFSourceReader> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let stream: IStream = SHCreateStreamOnFileEx(PCWSTR(wide.as_ptr()), 0 /* STGM_READ */, 0, false, None::<&IStream>)?;
+    let bytes = MFCreateMFByteStreamOnStream(&stream)?;
+    MFCreateSourceReaderFromByteStream(&bytes, attrs)
+}
 
 const FIRST_VIDEO: u32 = 0xFFFF_FFFC; // MF_SOURCE_READER_FIRST_VIDEO_STREAM
 const ALL_STREAMS: u32 = 0xFFFF_FFFE; // MF_SOURCE_READER_ALL_STREAMS
@@ -107,7 +120,12 @@ impl MfSource {
                 .map_err(|e| CompileError::Media(hr_text(&e)))?;
 
             let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-            let reader = MFCreateSourceReaderFromURL(PCWSTR(wide.as_ptr()), &attrs).map_err(|e| {
+            // Mở tệp bằng IStream của Shell: đọc đường dẫn thô như API file thường,
+            // KHÔNG phân tích như URL nên tên có khoảng trắng/ký tự đặc biệt vẫn mở được.
+            let stream: IStream = SHCreateStreamOnFileEx(PCWSTR(wide.as_ptr()), 0 /* STGM_READ */, 0, false, None::<&IStream>)
+                .map_err(|e| CompileError::Io(format!("Không mở được tệp {}: {}", path.display(), hr_text(&e))))?;
+            let bytes = MFCreateMFByteStreamOnStream(&stream).map_err(|e| CompileError::Media(hr_text(&e)))?;
+            let reader = MFCreateSourceReaderFromByteStream(&bytes, &attrs).map_err(|e| {
                 CompileError::Unsupported(format!(
                     "Windows không mở được tệp video này ({}). Hãy dùng MP4 H.264 hoặc HEVC.",
                     hr_text(&e)

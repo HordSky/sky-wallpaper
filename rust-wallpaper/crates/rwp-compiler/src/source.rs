@@ -50,9 +50,41 @@ pub fn fit_even_size(w: u32, h: u32, max_side: u32) -> (u32, u32) {
     (even(w), even(h))
 }
 
+/// Kích thước đầu ra cho video nguồn `sw×sh` khi người dùng chọn đích `tw×th`.
+/// Cùng tỉ lệ (lệch không quá 1%): đúng bằng đích. Khác tỉ lệ: giữ tỉ lệ của nguồn, đủ lớn để phủ
+/// đích nhưng không phóng to nguồn và không vượt 4096×2304; player tự cắt phần thừa khi hiện.
+pub fn output_size_for(sw: u32, sh: u32, tw: u32, th: u32) -> (u32, u32) {
+    let even = |v: f64| ((v.round() as u32).clamp(128, 4096) / 2) * 2;
+    let (lhs, rhs) = (u64::from(sw) * u64::from(th), u64::from(sh) * u64::from(tw));
+    if lhs.abs_diff(rhs) * 100 <= rhs {
+        return (even(f64::from(tw)), even(f64::from(th)));
+    }
+    let (w, h) = (f64::from(sw.max(1)), f64::from(sh.max(1)));
+    let scale = (f64::from(tw) / w)
+        .max(f64::from(th) / h)
+        .min(1.0)
+        .min(4096.0 / w)
+        .min(2304.0 / h);
+    (even(w * scale), even(h * scale))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::fit_even_size;
+    use super::{fit_even_size, output_size_for};
+
+    #[test]
+    fn cung_ti_le_thi_dung_kich_thuoc_dich() {
+        assert_eq!(output_size_for(3840, 2160, 1920, 1080), (1920, 1080));
+        assert_eq!(output_size_for(1280, 720, 1920, 1080), (1920, 1080));
+    }
+
+    #[test]
+    fn khac_ti_le_thi_giu_ti_le_nguon() {
+        assert_eq!(output_size_for(3840, 1600, 1920, 1080), (2592, 1080)); // phim 2.4:1
+        assert_eq!(output_size_for(1920, 1200, 1920, 1080), (1920, 1200)); // 16:10
+        assert_eq!(output_size_for(1080, 1920, 1920, 1080), (1080, 1920)); // video dọc
+        assert_eq!(output_size_for(2160, 3840, 1920, 1080), (1296, 2304));
+    }
 
     #[test]
     fn giu_nguyen_khi_trong_gioi_han() {

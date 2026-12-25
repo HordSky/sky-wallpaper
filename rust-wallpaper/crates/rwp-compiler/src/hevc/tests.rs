@@ -95,3 +95,16 @@ fn huy_xoa_file_tam_va_khong_phai_loi_bo_ma_hoa() {
     // Hủy không phải lỗi bộ mã hóa: tuyệt đối không được chạy lại bằng H.264.
     assert!(fallback_reason(true, true, Stage::Encoder, &err).is_none());
 }
+
+#[test]
+fn loi_tham_chieu_dai_han_hevc_la_unsupported_de_lui_h264() {
+    for msg in [
+        "chưa hỗ trợ tham chiếu dài hạn trong HEVC",
+        "quá nhiều ảnh tham chiếu ngắn hạn",
+        "chỉ số RPS ngoài phạm vi",
+    ] {
+        let err = unsupported(msg);
+        assert!(matches!(&err, CompileError::Unsupported(m) if m == msg), "{err}");
+        assert!(fallback_reason(true, true, Stage::Encoder, &err).is_some(), "{msg}");
+    }
+}

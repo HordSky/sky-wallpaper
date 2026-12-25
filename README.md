@@ -4,6 +4,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 
 ## Table of contents
 
+- [What's new in 1.2.0](#whats-new-in-120)
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
 - [System requirements](#system-requirements)
@@ -15,6 +16,16 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [FAQ](#faq)
 - [Status / roadmap](#status--roadmap)
 - [License](#license)
+
+## What's new in 1.2.0
+
+This release also includes everything prepared for 1.0.3, which was never published.
+
+- **New look:** new logo, custom title bar, glass style, water backdrop with a greeting when the library is empty, and a layout that adapts to small windows.
+- **Community samples:** sign in with GitHub, add sample videos, submit your own for review, open uploader profiles, set a display name, like videos and see download counts. Popular videos are listed first.
+- **All monitors:** optional setting to show the wallpaper on every screen (off by default).
+- **In-app updates:** the app checks for new versions and verifies SHA-256 before installing.
+- **Fix:** when H.265 conversion fails on long-term references, the app falls back to H.264.
 
 ## Why Sky Wallpaper
 
@@ -54,7 +65,7 @@ Notes on that table:
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.0.2-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.0-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
@@ -102,7 +113,7 @@ The fallback has not yet been confirmed on the affected hardware. `%LOCALAPPDATA
 
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-open-source-1.0.2.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.0.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -119,7 +130,7 @@ This produces `rwp-studio.exe` and `rwp-player.exe` under `target\release\`. To 
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.0.2-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.0-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
@@ -167,3 +178,6 @@ Sky Wallpaper is built with these open-source libraries. Thanks to their authors
 - [rfd](https://github.com/PolyMeilex/rfd) (MIT): native file dialogs.
 - [serde](https://github.com/serde-rs/serde) and [serde_json](https://github.com/serde-rs/json) (MIT / Apache-2.0): settings and data formats.
 - [NSIS](https://nsis.sourceforge.io/) (zlib/libpng license): installer.
+- [window-vibrancy](https://github.com/tauri-apps/window-vibrancy) (MIT / Apache-2.0): window effects.
+- [Great Vibes](https://github.com/googlefonts/great-vibes) font (SIL Open Font License 1.1).
+- Default backdrop photo by Kalden Harz on [Pexels](https://www.pexels.com/).

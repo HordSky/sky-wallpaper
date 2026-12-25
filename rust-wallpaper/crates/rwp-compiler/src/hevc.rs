@@ -20,6 +20,12 @@ fn media(e: &'static str) -> CompileError {
     CompileError::Media(e.to_string())
 }
 
+/// Mọi lỗi từ bộ kiểm tra/parse luồng HEVC do bộ mã hóa tạo ra đều coi là `Unsupported`
+/// để Studio tự lùi về H.264 thay vì dừng hẳn.
+fn unsupported(e: &'static str) -> CompileError {
+    CompileError::Unsupported(e.to_string())
+}
+
 pub fn mp4_to_rwp3(
     input: &Path,
     output: &Path,
@@ -47,10 +53,15 @@ pub fn mp4_to_rwp3(
     let (fps_num, fps_den) = fps_fraction(fps).ok_or_else(|| media("không xác định được FPS"))?;
 
     let mut chk = Checker::new();
-    chk.feed(vps).map_err(media)?;
-    chk.feed(sps).map_err(media)?;
-    chk.feed(pps).map_err(media)?;
-    let s = chk.sps().ok_or_else(|| media("SPS HEVC không đọc được"))?;
+    chk.feed(vps).map_err(unsupported)?;
+    chk.feed(sps).map_err(unsupported)?;
+    chk.feed(pps).map_err(unsupported)?;
+    let s = chk.sps().ok_or_else(|| unsupported("SPS HEVC không đọc được"))?;
+    if s.long_term_ref_pics_present {
+        return Err(CompileError::Unsupported(
+            "luồng HEVC không đạt yêu cầu: có tham chiếu dài hạn".into(),
+        ));
+    }
     let info = VideoInfo {
         version: VERSION_V3,
         coded_width: s.pic_width,
@@ -66,8 +77,8 @@ pub fn mp4_to_rwp3(
 
     // Chạy thử đúng phần chọn khung tham chiếu của player: luồng nào player không phát được thì từ chối
     // ngay lúc chuyển đổi (Studio sẽ tự lùi H.264), không để hỏng lúc phát.
-    let parsed_sps = parse_sps(sps).map_err(media)?;
-    let parsed_pps = parse_pps(pps, &parsed_sps).map_err(media)?;
+    let parsed_sps = parse_sps(sps).map_err(unsupported)?;
+    let parsed_pps = parse_pps(pps, &parsed_sps).map_err(unsupported)?;
     // `Session::new` từ chối thì để `Checker` báo đầy đủ lý do ở cuối.
     let (mut session, mut rejected) = match Session::new(parsed_sps, parsed_pps, SURFACES_DRY_RUN) {
         Ok(s) => (Some(s), None),
@@ -90,7 +101,7 @@ pub fn mp4_to_rwp3(
         let mut slices: Vec<&[u8]> = Vec::with_capacity(nals.len());
         let mut idr = false;
         for nal in nals {
-            chk.feed(nal).map_err(media)?;
+            chk.feed(nal).map_err(unsupported)?;
             let nt = (nal[0] >> 1) & 0x3F;
             if nt < 32 {
                 idr |= is_idr(nt);

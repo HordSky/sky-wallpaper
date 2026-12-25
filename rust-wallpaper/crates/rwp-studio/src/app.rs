@@ -1,6 +1,7 @@
 //! Giao diện egui: tab Thư viện + tab Cài đặt + thanh trạng thái.
 
 use rwp_common::i18n::{self, tr, trf, Lang};
+use crate::online::{self, Sample};
 use crate::worker::{self, fmt_bytes};
 use eframe::egui::{self, Color32, RichText};
 use crate::worker::{ConvMode, Converted, Meta};
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Library,
+    Samples,
+    Profile,
     Settings,
 }
 
@@ -34,6 +37,18 @@ struct ConvJob {
 }
 
 enum UiMsg {
+    Update(Option<String>),
+    Profile(String, Result<online::Profile, String>),
+    Updating(Result<(), String>),
+    LoginCode(String),
+    LoggedIn(Result<String, String>),
+    Samples(Result<Vec<Sample>, String>),
+    Stats(online::Stats),
+    Liked(String, bool, Result<u64, String>),
+    NameSaved(Result<String, String>),
+    Downloaded(Result<PathBuf, String>),
+    Thumb(String, Vec<u8>),
+    Submitted(Result<(), String>),
     Status(Result<StatusInfo, String>),
     Picked(Option<PathBuf>),
     /// Kết quả chuyển đổi và ghi chú (nếu có).
@@ -63,20 +78,72 @@ pub struct StudioApp {
     convert_mode: ConvMode,
     /// Cài đặt đã đổi nhưng chưa ghi ra đĩa (đang kéo chuột trên ô số).
     settings_dirty: bool,
+    user: Option<String>,
+    login_code: Option<String>,
+    /// Hồ sơ đã tải (tên tài khoản, nội dung, ảnh đại diện).
+    /// Hồ sơ công khai đã tải trong phiên này, theo id GitHub.
+    people: std::collections::HashMap<String, Person>,
+    /// Đang xem hồ sơ của ai trong tab Mẫu.
+    viewing: Option<String>,
+    stats: online::Stats,
+    stats_loaded: bool,
+    liking: std::collections::HashSet<String>,
+    name_draft: Option<String>,
+    saving_name: bool,
+    logging_in: bool,
+    samples: Option<Result<Vec<Sample>, String>>,
+    downloading: bool,
+    thumbs: std::collections::HashMap<String, egui::TextureHandle>,
+    default_bg: Option<egui::TextureHandle>,
+    /// Ba ô cam kết khi cửa sổ điều khoản đang mở.
+    terms: Option<[bool; 3]>,
+    submitting: bool,
+    /// Video đã chọn để gửi và tên đang gõ.
+    submit_draft: Option<(PathBuf, String)>,
+    update: Option<String>,
+    updating: bool,
     tx: Sender<UiMsg>,
     rx: Receiver<UiMsg>,
 }
 
-const NIGHT: Color32 = Color32::from_rgb(12, 12, 13);
-const SURFACE: Color32 = Color32::from_rgb(24, 24, 26);
+const DEFAULT_BG: &[u8] = include_bytes!("../assets/default_bg.jpg");
+// Phông chữ viết tay Great Vibes (giấy phép OFL, xem assets/GreatVibes-OFL.txt).
+const SCRIPT_FONT: &[u8] = include_bytes!("../assets/GreatVibes-Regular.ttf");
+const NIGHT: Color32 = Color32::from_rgb(17, 18, 24);
+const SURFACE: Color32 = Color32::from_rgba_premultiplied(20, 21, 24, 26);
 const SKY: Color32 = Color32::from_rgb(225, 225, 230);
 
 const FIELD: Color32 = Color32::from_rgb(8, 8, 9);
-const LINE: Color32 = Color32::from_rgb(60, 60, 64);
 const MUTED: Color32 = Color32::from_rgb(158, 158, 164);
 
+/// Cửa sổ không có viền Windows nên tự bắt kéo cạnh để đổi cỡ.
+fn resize_edges(ui: &egui::Ui) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    let r = ui.max_rect();
+    let Some(p) = ui.input(|i| i.pointer.hover_pos()) else { return };
+    if ui.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let (w, e, n, s) = (p.x < r.left() + 5.0, p.x > r.right() - 5.0, p.y < r.top() + 5.0, p.y > r.bottom() - 5.0);
+    let (dir, cursor) = match (w, e, n, s) {
+        (true, _, true, _) => (D::NorthWest, C::ResizeNwSe),
+        (_, true, true, _) => (D::NorthEast, C::ResizeNeSw),
+        (true, _, _, true) => (D::SouthWest, C::ResizeNeSw),
+        (_, true, _, true) => (D::SouthEast, C::ResizeNwSe),
+        (true, ..) => (D::West, C::ResizeHorizontal),
+        (_, true, ..) => (D::East, C::ResizeHorizontal),
+        (_, _, true, _) => (D::North, C::ResizeVertical),
+        (_, _, _, true) => (D::South, C::ResizeVertical),
+        _ => return,
+    };
+    ui.ctx().set_cursor_icon(cursor);
+    if ui.input(|i| i.pointer.primary_pressed()) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+    }
+}
+
 fn bar() -> egui::Frame {
-    egui::Frame::new().fill(SURFACE).inner_margin(egui::Margin::symmetric(18, 4))
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 10))
 }
 
 /// Khung bọc một nhóm cài đặt.
@@ -103,8 +170,74 @@ fn apply_button(label: &str, current: bool) -> egui::Button<'static> {
 }
 
 fn card(active: bool) -> egui::Frame {
-    let line = if active { SKY } else { LINE };
-    egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(if active { 2.0 } else { 1.0 }, line)).corner_radius(12.0).inner_margin(14.0)
+    let line = if active { SKY } else { Color32::TRANSPARENT };
+    egui::Frame::new().fill(SURFACE).stroke(egui::Stroke::new(if active { 2.0 } else { 1.0 }, line)).corner_radius(14.0).inner_margin(14.0)
+}
+
+/// Dòng chào khi thư viện còn trống, theo thứ tự ngôn ngữ của `i18n::ALL`.
+fn start_title() -> &'static str {
+    [
+        "Bắt đầu hành trình của bạn",
+        "Start your journey",
+        "开启你的旅程",
+        "Comienza tu viaje",
+        "अपनी यात्रा शुरू करें",
+        "ابدأ رحلتك",
+        "Commencez votre voyage",
+        "Comece sua jornada",
+        "Начните своё путешествие",
+        "あなたの旅を始めよう",
+        "Beginne deine Reise",
+        "여정을 시작하세요",
+        "Mulai perjalananmu",
+        "Yolculuğuna başla",
+        "Inizia il tuo viaggio",
+    ][i18n::get() as usize]
+}
+
+/// Dòng chào chữ lớn ở nửa phải của ảnh, tự xuống dòng và co theo bề ngang cửa sổ.
+fn paint_start_title(ui: &egui::Ui, hero: egui::Rect) {
+    let area = egui::Rect::from_min_max(egui::pos2(hero.left() + hero.width() * 0.40, hero.top() + 60.0), egui::pos2(hero.right() - 32.0, hero.bottom() - 40.0));
+    let mut size = (hero.width() * 0.075).clamp(56.0, 144.0);
+    // Phông thường (dùng cho các chữ Great Vibes không có) trông to hơn nên thu lại.
+    if matches!(i18n::get(), Lang::Zh | Lang::Hi | Lang::Ar | Lang::Ja | Lang::Ko) {
+        size *= 0.65;
+    }
+    let layout = |size: f32| {
+        let font = egui::FontId::new(size, egui::FontFamily::Name("script".into()));
+        let mut job = egui::text::LayoutJob::simple(start_title().to_owned(), font, Color32::WHITE, area.width());
+        job.halign = egui::Align::Center;
+        ui.painter().layout_job(job)
+    };
+    let mut galley = layout(size);
+    while size > 36.0 && (galley.rect.height() > area.height() || galley.rect.width() > area.width()) {
+        size *= 0.9;
+        galley = layout(size);
+    }
+    let pos = egui::pos2(area.center().x, area.center().y - galley.rect.height() / 2.0);
+    ui.painter().galley_with_override_text_color(pos + egui::vec2(0.0, 3.0), galley.clone(), Color32::from_black_alpha(190));
+    ui.painter().galley(pos, galley, Color32::WHITE);
+}
+
+// Theo thứ tự ngôn ngữ của `i18n::ALL`.
+const NAME_LABEL: [&str; 15] = ["Tên hiển thị", "Display name", "显示名称", "Nombre visible", "प्रदर्शित नाम", "الاسم المعروض", "Nom affiché", "Nome de exibição", "Отображаемое имя", "表示名", "Anzeigename", "표시 이름", "Nama tampilan", "Görünen ad", "Nome visualizzato"];
+const SAVE_LABEL: [&str; 15] = ["Lưu", "Save", "保存", "Guardar", "सहेजें", "حفظ", "Enregistrer", "Salvar", "Сохранить", "保存", "Speichern", "저장", "Simpan", "Kaydet", "Salva"];
+
+#[derive(Default)]
+struct Person {
+    data: Option<Result<online::Profile, String>>,
+    texture: Option<egui::TextureHandle>,
+}
+
+fn paint_avatar(ui: &egui::Ui, r: egui::Rect, texture: Option<&egui::TextureHandle>, login: &str) {
+    match texture {
+        Some(t) => egui::Image::new(t).corner_radius(r.width() / 2.0).paint_at(ui, r),
+        None => {
+            ui.painter().circle_filled(r.center(), r.width() / 2.0, Color32::from_white_alpha(28));
+            let first: String = login.chars().take(1).flat_map(char::to_uppercase).collect();
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, first, egui::FontId::proportional(r.width() * 0.45), Color32::WHITE);
+        }
+    }
 }
 
 /// Nạp phông Windows. Segoe UI phủ Latin/Việt/Cyrillic/Hy Lạp/Ả Rập; chữ Hán, Nhật, Hàn và
@@ -114,13 +247,12 @@ fn setup_fonts(ctx: &egui::Context, lang: Lang) {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let mut wanted: Vec<(&str, Vec<&str>)> =
         vec![("segoeui", vec!["segoeui.ttf"]), ("seguisym", vec!["seguisym.ttf"])];
-    match lang {
-        Lang::Zh => wanted.push(("cjk", vec!["msyh.ttc", "msyh.ttf", "simsun.ttc"])),
-        Lang::Ja => wanted.push(("cjk", vec!["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"])),
-        Lang::Ko => wanted.push(("cjk", vec!["malgun.ttf", "gulim.ttc"])),
-        Lang::Hi => wanted.push(("indic", vec!["Nirmala.ttf", "Nirmala.ttc", "NirmalaUI.ttf"])),
-        _ => {}
+    if lang == Lang::Ja {
+        wanted.push(("ja", vec!["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"]));
     }
+    wanted.push(("cjk", vec!["msyh.ttc", "msyh.ttf", "simsun.ttc"]));
+    wanted.push(("ko", vec!["malgun.ttf", "gulim.ttc"]));
+    wanted.push(("indic", vec!["Nirmala.ttf", "Nirmala.ttc", "NirmalaUI.ttf"]));
     for (key, files) in wanted {
         let found = files.iter().find_map(|f| std::fs::read(PathBuf::from(&windir).join("Fonts").join(f)).ok());
         let Some(bytes) = found else { continue };
@@ -134,30 +266,40 @@ fn setup_fonts(ctx: &egui::Context, lang: Lang) {
             }
         }
     }
+    // Họ phông "script": Great Vibes trước, chữ nào nó không có (Hán, Hàn, Hindi…) thì lấy phông thường.
+    fonts.font_data.insert("script".to_owned(), Arc::new(egui::FontData::from_static(SCRIPT_FONT)));
+    let mut script = vec!["script".to_owned()];
+    script.extend(fonts.families.get(&egui::FontFamily::Proportional).into_iter().flatten().cloned());
+    fonts.families.insert(egui::FontFamily::Name("script".into()), script);
     ctx.set_fonts(fonts);
 }
 
 impl StudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        #[cfg(windows)]
+        let _ = window_vibrancy::apply_acrylic(cc, Some((14, 16, 24, 120)));
         let lang = i18n::resolve(&AppSettings::load().language);
         i18n::set(lang);
         setup_fonts(&cc.egui_ctx, lang);
         let mut v = egui::Visuals::dark();
         v.panel_fill = NIGHT;
-        v.window_fill = SURFACE;
+        v.window_fill = Color32::from_rgba_premultiplied(26, 29, 42, 240);
         v.selection.bg_fill = Color32::from_rgb(70, 70, 76);
         v.selection.stroke.color = Color32::WHITE;
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
-            w.corner_radius = 8.0.into();
+            w.corner_radius = 16.0.into();
         }
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(34, 34, 37);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(46, 46, 50);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgba_premultiplied(26, 26, 28, 30);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgba_premultiplied(52, 52, 56, 60);
         v.extreme_bg_color = FIELD;
         v.widgets.inactive.bg_fill = FIELD;
-        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, LINE);
+        v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
         v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, SKY);
         v.widgets.active.bg_stroke = egui::Stroke::new(1.5, SKY);
         v.window_corner_radius = 14.0.into();
+        v.menu_corner_radius = 10.0.into();
+        v.widgets.noninteractive.corner_radius = 16.0.into();
+        v.widgets.open.corner_radius = 16.0.into();
         cc.egui_ctx.set_visuals(v);
         cc.egui_ctx.all_styles_mut(|s| {
             s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.5));
@@ -192,7 +334,35 @@ impl StudioApp {
             });
         }
 
+        if settings.check_updates {
+            let tx = tx.clone();
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(UiMsg::Update(online::check_update()));
+                ctx.request_repaint();
+            });
+        }
+
         let mut app = StudioApp {
+            user: online::saved_user(),
+            login_code: None,
+            people: Default::default(),
+            viewing: None,
+            stats: Default::default(),
+            stats_loaded: false,
+            liking: Default::default(),
+            name_draft: None,
+            saving_name: false,
+            logging_in: false,
+            samples: None,
+            downloading: false,
+            thumbs: Default::default(),
+            default_bg: None,
+            terms: None,
+            submitting: false,
+            submit_draft: None,
+            update: None,
+            updating: false,
             logo: None,
             tab: Tab::Library,
             settings,
@@ -303,6 +473,10 @@ impl StudioApp {
                 }
                 ctx2.request_repaint();
             });
+            if res.is_ok() {
+                online::save_thumb(&input, &output);
+                ctx.request_repaint();
+            }
             done.store(true, Ordering::SeqCst);
             let _ = tx.send(UiMsg::ConvertDone(res, note));
             ctx.request_repaint();
@@ -359,6 +533,10 @@ impl StudioApp {
     }
 
     fn delete_all(&mut self, ctx: &egui::Context) {
+        for e in &self.lib {
+            let _ = std::fs::remove_file(e.path.with_extension("jpg"));
+        }
+        self.thumbs.clear();
         self.busy = true;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -396,6 +574,139 @@ impl StudioApp {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 UiMsg::Status(s) => self.status = Some(s),
+                UiMsg::Update(v) => self.update = v,
+                UiMsg::Profile(login, r) => {
+                    let texture = r.as_ref().ok().and_then(|p| image::load_from_memory(&p.avatar).ok()).map(|img| {
+                        let img = img.to_rgba8();
+                        let size = [img.width() as usize, img.height() as usize];
+                        ctx.load_texture("avatar", egui::ColorImage::from_rgba_unmultiplied(size, &img), egui::TextureOptions::LINEAR)
+                    });
+                    self.people.insert(login, Person { data: Some(r), texture });
+                }
+                UiMsg::Updating(Ok(())) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                UiMsg::Updating(Err(e)) => {
+                    self.updating = false;
+                    self.set_notice(trf("Không cập nhật được: {0}", &[e]), true);
+                }
+                UiMsg::LoginCode(code) => {
+                    ctx.copy_text(code.clone());
+                    crate::sys::open_url("https://github.com/login/device");
+                    self.login_code = Some(code);
+                }
+                UiMsg::LoggedIn(r) => {
+                    self.logging_in = false;
+                    self.login_code = None;
+                    match r {
+                        Ok(name) => {
+                            self.user = Some(name);
+                            self.samples = None; // tải lại để biết đã tim video nào
+                            self.stats_loaded = false;
+                            if matches!(self.notice, Some((_, true))) {
+                                self.notice = None;
+                            }
+                        }
+                        Err(e) => self.set_notice(e, true),
+                    }
+                }
+                UiMsg::Samples(r) => {
+                    let urls: Vec<String> = r.iter().flatten().map(|s| s.thumb.clone()).filter(|u| u.starts_with("https://github.com/")).collect();
+                    self.samples = Some(r);
+                    self.spawn(ctx, move |tx, ctx| {
+                        for url in urls {
+                            if let Some(bytes) = online::image_bytes(&url) {
+                                let _ = tx.send(UiMsg::Thumb(url, bytes));
+                                ctx.request_repaint();
+                            }
+                        }
+                    });
+                }
+                UiMsg::Thumb(url, bytes) => {
+                    if let Ok(img) = image::load_from_memory(&bytes) {
+                        let img = img.to_rgba8();
+                        let size = [img.width() as usize, img.height() as usize];
+                        let tex = ctx.load_texture(url.clone(), egui::ColorImage::from_rgba_unmultiplied(size, &img), egui::TextureOptions::LINEAR);
+                        self.thumbs.insert(url, tex);
+                    }
+                }
+                UiMsg::Stats(mut stats) => {
+                    if let Some(user) = &self.user {
+                        if stats.known {
+                            online::save_likes(user, &stats.mine);
+                        } else {
+                            stats.mine.extend(online::load_likes(user));
+                        }
+                    }
+                    // Tim đang gửi dở thì giữ nguyên, không để số liệu cũ ghi đè.
+                    for id in &self.liking {
+                        if self.stats.mine.contains(id) {
+                            stats.mine.insert(id.clone());
+                        } else {
+                            stats.mine.remove(id);
+                        }
+                        if let Some(n) = self.stats.likes.get(id) {
+                            stats.likes.insert(id.clone(), *n);
+                        }
+                    }
+                    self.stats = stats;
+                    self.sort_samples();
+                }
+                UiMsg::Liked(id, on, r) => {
+                    self.liking.remove(&id);
+                    match r {
+                        Ok(n) => {
+                            self.stats.likes.insert(id, n);
+                            if let Some(user) = &self.user {
+                                online::save_likes(user, &self.stats.mine);
+                            }
+                        }
+                        Err(e) => {
+                            self.apply_like(&id, !on); // hoàn lại
+                            self.account_error(e);
+                        }
+                    }
+                }
+                UiMsg::NameSaved(r) => {
+                    self.saving_name = false;
+                    match r {
+                        Ok(name) => {
+                            if let Some(login) = self.user.clone() {
+                                if name.is_empty() {
+                                    self.stats.names.remove(&login);
+                                } else {
+                                    self.stats.names.insert(login, name);
+                                }
+                            }
+                            self.name_draft = None;
+                        }
+                        Err(e) => self.account_error(e),
+                    }
+                }
+                UiMsg::Submitted(r) => {
+                    self.submitting = false;
+                    match r {
+                        Ok(()) => self.set_notice(tr("Đã gửi. Video đang chờ duyệt."), false),
+                        Err(e) => {
+                            if e.contains("Cần đăng nhập GitHub lại") {
+                                online::logout();
+                            }
+                            if !online::has_token() {
+                                self.user = None;
+                            }
+                            self.set_notice(e, true);
+                        }
+                    }
+                }
+                UiMsg::Downloaded(r) => {
+                    self.downloading = false;
+                    match r {
+                        Ok(video) if self.job.is_none() => {
+                            self.tab = Tab::Library;
+                            self.start_convert(video, ctx);
+                        }
+                        Ok(_) => {}
+                        Err(e) => self.set_notice(e, true),
+                    }
+                }
                 UiMsg::Picked(f) => {
                     self.picking = false;
                     if let Some(p) = f {
@@ -460,12 +771,431 @@ impl StudioApp {
         }
     }
 
+    // ------------------------------------------------------------ mạng
+
+    fn spawn(&self, ctx: &egui::Context, work: impl FnOnce(Sender<UiMsg>, egui::Context) + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            work(tx, ctx.clone());
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_login(&mut self, ctx: &egui::Context) {
+        if self.logging_in {
+            return;
+        }
+        self.logging_in = true;
+        // Hiện cửa sổ ngay để thấy nút bấm có tác dụng; mã thật về sau.
+        self.login_code = Some("…".into());
+        self.spawn(ctx, |tx, ctx| {
+            let show = tx.clone();
+            let r = online::login(move |code| {
+                let _ = show.send(UiMsg::LoginCode(code));
+                ctx.request_repaint();
+            });
+            let _ = tx.send(UiMsg::LoggedIn(r));
+        });
+    }
+
+    /// Góc phải thanh trên: cập nhật và tài khoản GitHub.
+    /// Cụm tab; trả về bề rộng đã vẽ.
+    fn ui_tabs(&mut self, ui: &mut egui::Ui) -> f32 {
+                return egui::Frame::new().fill(Color32::from_black_alpha(130)).corner_radius(20.0).inner_margin(3.0).show(ui, |ui| ui.horizontal(|ui| {
+                for (tab, name) in [(Tab::Library, tr("Thư viện")), (Tab::Samples, tr("Mẫu")), (Tab::Profile, tr("Hồ sơ")), (Tab::Settings, tr("Cài đặt"))] {
+                    let on = self.tab == tab;
+                    let text = RichText::new(name).strong().color(if on { NIGHT } else { Color32::from_white_alpha(205) });
+                    let button = egui::Button::new(text)
+                        .fill(if on { SKY } else { Color32::TRANSPARENT })
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(16.0)
+                        .min_size(egui::vec2(92.0, 32.0));
+                    if ui.add(button).clicked() {
+                        self.tab = tab;
+                        self.viewing = None;
+                    }
+                }
+                })).response.rect.width();
+    }
+
+    fn ui_account(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if let Some(name) = self.user.clone() {
+            ui.menu_button(format!("GitHub: {name}"), |ui| {
+                if ui.button(tr("Hồ sơ")).clicked() {
+                    self.tab = Tab::Profile;
+                }
+                if ui.button(tr("Đăng xuất")).clicked() {
+                    online::logout();
+                    self.user = None;
+                }
+            });
+        } else if ui.add_enabled(!self.logging_in, egui::Button::new(tr("Đăng nhập GitHub"))).clicked() {
+            self.start_login(&ctx);
+        }
+        if let Some(v) = self.update.clone() {
+            let idle = self.job.is_none() && !self.updating;
+            let label = if self.updating { tr("Đang cập nhật…") } else { trf("Cập nhật {0}", &[v]) };
+            if ui.add_enabled(idle, apply_button(&label, false)).clicked() {
+                self.updating = true;
+                self.spawn(&ctx, |tx, _| {
+                    let _ = tx.send(UiMsg::Updating(online::install_update()));
+                });
+            }
+        }
+    }
+
+    /// Tải hồ sơ công khai, mỗi id chỉ tải một lần (GitHub giới hạn số lần hỏi mỗi giờ).
+    fn want_person(&mut self, ctx: &egui::Context, login: &str) {
+        let valid = !login.is_empty() && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !valid || self.people.contains_key(login) {
+            return;
+        }
+        self.people.insert(login.to_owned(), Person::default());
+        let who = login.to_owned();
+        self.spawn(ctx, move |tx, _| {
+            let r = online::profile(&who);
+            let _ = tx.send(UiMsg::Profile(who, r));
+        });
+    }
+
+    /// Tên hiển thị trên GitHub; chưa đặt hoặc chưa tải được thì dùng id.
+    fn display_name(&self, login: &str) -> String {
+        if let Some(n) = self.stats.names.get(login) {
+            return n.clone();
+        }
+        match self.people.get(login).and_then(|p| p.data.as_ref()) {
+            Some(Ok(p)) if !p.name.is_empty() => p.name.clone(),
+            _ => login.to_owned(),
+        }
+    }
+
+    /// Nhiều tim + lượt tải nhất lên đầu; bằng nhau thì mới nhất trước.
+    fn sort_samples(&mut self) {
+        let st = &self.stats;
+        if let Some(Ok(list)) = &mut self.samples {
+            list.sort_by_key(|s| {
+                let id = online::sample_id(&s.url);
+                std::cmp::Reverse(st.likes.get(id).copied().unwrap_or(0) + st.downloads.get(id).copied().unwrap_or(0))
+            });
+        }
+    }
+
+    fn apply_like(&mut self, id: &str, on: bool) {
+        let changed = if on { self.stats.mine.insert(id.to_owned()) } else { self.stats.mine.remove(id) };
+        if changed {
+            let n = self.stats.likes.entry(id.to_owned()).or_default();
+            *n = if on { *n + 1 } else { n.saturating_sub(1) };
+        }
+    }
+
+    fn account_error(&mut self, e: String) {
+        if e.contains("Cần đăng nhập GitHub lại") {
+            online::logout();
+        }
+        if !online::has_token() {
+            self.user = None;
+        }
+        self.set_notice(e, true);
+    }
+
+    /// Một hàng bấm được: avatar, tên và @id của người đăng.
+    fn person_row(&self, ui: &mut egui::Ui, login: &str) -> egui::Response {
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(220.0, 36.0), egui::Sense::click());
+        let avatar = egui::Rect::from_min_size(r.min + egui::vec2(0.0, 2.0), egui::vec2(32.0, 32.0));
+        paint_avatar(ui, avatar, self.people.get(login).and_then(|p| p.texture.as_ref()), login);
+        let text = ui.painter().with_clip_rect(r);
+        let x = avatar.right() + 8.0;
+        text.text(egui::pos2(x, r.top() + 10.0), egui::Align2::LEFT_CENTER, self.display_name(login), egui::FontId::proportional(14.0), Color32::WHITE);
+        text.text(egui::pos2(x, r.top() + 27.0), egui::Align2::LEFT_CENTER, format!("@{login}"), egui::FontId::proportional(11.5), MUTED);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    fn ui_profile(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let Some(login) = self.user.clone() else {
+            ui.label(tr("Đăng nhập để xem hồ sơ."));
+            if ui.add_enabled(!self.logging_in, egui::Button::new(tr("Đăng nhập GitHub"))).clicked() {
+                self.start_login(&ctx);
+            }
+            return;
+        };
+        self.want_person(&ctx, &login);
+        if !self.stats_loaded {
+            self.stats_loaded = true;
+            self.spawn(&ctx, |tx, _| {
+                let _ = tx.send(UiMsg::Stats(online::stats()));
+            });
+        }
+        let mut save_name = None;
+        let (data, texture) = self.people.get(&login).map(|p| (p.data.clone(), p.texture.clone())).unwrap_or_default();
+        let mut my_samples = false;
+        let mut sign_out = false;
+        let mut reload = false;
+        card(false).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if let Some(t) = &texture {
+                    ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(72.0, 72.0)).corner_radius(36.0));
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(self.display_name(&login)).strong().size(18.0));
+                    ui.label(RichText::new(format!("@{login}")).color(MUTED));
+                    if ui.link(tr("Mở trang GitHub")).clicked() {
+                        crate::sys::open_url(&format!("https://github.com/{login}"));
+                    }
+                });
+            });
+            if let Some(Err(e)) = &data {
+                ui.colored_label(Color32::from_rgb(240, 110, 100), trf("Không tải được hồ sơ: {0}", &[e.clone()]));
+                reload = ui.button(tr("Thử lại")).clicked();
+            }
+            ui.separator();
+            ui.label(NAME_LABEL[i18n::get() as usize]);
+            ui.horizontal(|ui| {
+                let mut text = self.name_draft.clone().unwrap_or_else(|| self.display_name(&login));
+                if ui.add(egui::TextEdit::singleline(&mut text).char_limit(40).desired_width(260.0)).changed() {
+                    self.name_draft = Some(text.clone());
+                }
+                let ready = !self.saving_name && self.name_draft.is_some();
+                if ui.add_enabled(ready, egui::Button::new(SAVE_LABEL[i18n::get() as usize])).clicked() {
+                    save_name = Some(text.trim().to_owned());
+                }
+            });
+            if let Some((e, true)) = &self.notice {
+                ui.colored_label(Color32::from_rgb(240, 110, 100), e);
+            }
+            ui.separator();
+            ui.label(trf("Hình nền trong thư viện: {0}", &[self.lib.len().to_string()]));
+            ui.horizontal(|ui| {
+                my_samples = ui.button(tr("Mẫu")).clicked();
+                sign_out = ui.button(tr("Đăng xuất")).clicked();
+            });
+        });
+        if let Some(name) = save_name {
+            self.saving_name = true;
+            self.notice = None;
+            self.spawn(&ctx, move |tx, _| {
+                let _ = tx.send(UiMsg::NameSaved(online::set_name(&name)));
+            });
+        }
+        if reload {
+            self.people.remove(&login);
+        }
+        if my_samples {
+            self.viewing = Some(login.clone());
+            self.tab = Tab::Samples;
+        }
+        if sign_out {
+            online::logout();
+            self.user = None;
+        }
+    }
+
+    fn start_submit(&mut self, ctx: &egui::Context) {
+        if online::terms_accepted().is_none() {
+            self.terms = Some([false; 3]);
+        } else if self.user.is_none() || !online::has_token() {
+            self.set_notice(tr("Đăng nhập GitHub xong, hãy bấm gửi lại."), false);
+            self.start_login(ctx);
+        } else if let Some(path) = rfd::FileDialog::new().add_filter("MP4", &["mp4"]).pick_file() {
+            let name = path.file_stem().map(|s| s.to_string_lossy().chars().take(60).collect()).unwrap_or_default();
+            self.submit_draft = Some((path, name));
+        }
+    }
+
+    /// Cửa sổ đặt tên trước khi gửi (điền sẵn tên tệp).
+    fn ui_submit_name(&mut self, ctx: &egui::Context) {
+        let Some((path, mut name)) = self.submit_draft.take() else { return };
+        let (mut send, mut cancel) = (false, false);
+        egui::Window::new(tr("Gửi video của bạn")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(tr("Tên video"));
+            let edit = ui.add(egui::TextEdit::singleline(&mut name).char_limit(60).desired_width(320.0));
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.horizontal(|ui| {
+                let ok = !name.trim().is_empty();
+                send = ui.add_enabled(ok, egui::Button::new(tr("Gửi"))).clicked() || (enter && ok);
+                cancel = ui.button(tr("Hủy")).clicked();
+            });
+        });
+        if send {
+            self.submitting = true;
+            self.set_notice(tr("Đang gửi video…"), false);
+            self.spawn(ctx, move |tx, _| {
+                let _ = tx.send(UiMsg::Submitted(online::submit(&path, &name)));
+            });
+        } else if !cancel {
+            self.submit_draft = Some((path, name));
+        }
+    }
+
+    fn ui_terms(&mut self, ctx: &egui::Context) {
+        let Some(mut boxes) = self.terms else { return };
+        let (mut agree, mut cancel) = (false, false);
+        egui::Window::new(tr("Điều khoản gửi video")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.checkbox(&mut boxes[0], tr("Tôi sở hữu video này hoặc được phép chia sẻ công khai."));
+            ui.checkbox(&mut boxes[1], tr("Video không có nội dung khiêu dâm, bạo lực, thù ghét, hay người thật chưa đồng ý."));
+            ui.checkbox(&mut boxes[2], tr("Tôi chịu trách nhiệm về video. Tên GitHub của tôi và video sẽ công khai khi được duyệt."));
+            ui.horizontal(|ui| {
+                agree = ui.add_enabled(boxes.iter().all(|b| *b), egui::Button::new(tr("Đồng ý"))).clicked();
+                cancel = ui.button(tr("Hủy")).clicked();
+            });
+        });
+        self.terms = Some(boxes);
+        if cancel {
+            self.terms = None;
+        }
+        if agree {
+            online::accept_terms();
+            self.terms = None;
+            self.start_submit(ctx);
+        }
+    }
+
+    fn ui_samples(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if let Some((text, is_err)) = self.notice.clone() {
+            let color = if is_err { Color32::from_rgb(240, 110, 100) } else { Color32::from_rgb(120, 210, 150) };
+            ui.colored_label(color, text);
+        }
+        let mut send = false;
+        ui.horizontal(|ui| {
+            if ui.button(tr("Tải lại danh sách")).clicked() {
+                self.samples = None;
+            }
+            send = ui.add_enabled(!self.submitting, apply_button(&tr("Gửi video của bạn"), false)).clicked();
+            if self.submitting {
+                ui.spinner();
+            }
+        });
+        if send {
+            self.start_submit(&ctx);
+        }
+        let list = match &self.samples {
+            Some(Ok(list)) => list.clone(),
+            Some(Err(e)) => {
+                ui.colored_label(Color32::from_rgb(240, 110, 100), trf("Không tải được danh sách: {0}", &[e.clone()]));
+                return;
+            }
+            None => {
+                // Đặt danh sách rỗng ngay để chỉ tải một lần.
+                self.samples = Some(Ok(Vec::new()));
+                self.stats_loaded = true;
+                self.spawn(&ctx, |tx, ctx| {
+                    let _ = tx.send(UiMsg::Samples(online::samples()));
+                    ctx.request_repaint(); // hiện danh sách trước, số liệu đến sau
+                    let _ = tx.send(UiMsg::Stats(online::stats()));
+                });
+                return;
+            }
+        };
+        let mut list = list;
+        if let Some(who) = self.viewing.clone() {
+            list.retain(|s| s.author.eq_ignore_ascii_case(&who));
+            self.want_person(&ctx, &who);
+            let texture = self.people.get(&who).and_then(|p| p.texture.clone());
+            let name = self.display_name(&who);
+            let mut back = false;
+            card(false).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    back = ui.button(format!("← {}", tr("Mẫu"))).clicked();
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(72.0, 72.0), egui::Sense::hover());
+                    paint_avatar(ui, r, texture.as_ref(), &who);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&name).strong().size(18.0));
+                        ui.label(RichText::new(format!("@{who} · {}: {}", tr("Mẫu"), list.len())).color(MUTED));
+                        if ui.link(tr("Mở trang GitHub")).clicked() {
+                            crate::sys::open_url(&format!("https://github.com/{who}"));
+                        }
+                    });
+                });
+            });
+            if back {
+                self.viewing = None;
+            }
+        }
+        if list.is_empty() {
+            ui.label(RichText::new(tr("Chưa có video mẫu.")).color(MUTED));
+        }
+        let busy = self.downloading || self.job.is_some();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for s in &list {
+                    card(false).show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(220.0);
+                            let size = egui::vec2(220.0, 124.0);
+                            match self.thumbs.get(&s.thumb) {
+                                Some(t) => {
+                                    ui.add(egui::Image::new(t).fit_to_exact_size(size).corner_radius(12.0));
+                                }
+                                None => {
+                                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                    ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(90));
+                                }
+                            }
+                            ui.add(egui::Label::new(RichText::new(&s.name).strong()).truncate());
+                            if s.author.is_empty() {
+                                ui.label(RichText::new(&s.license).small().color(MUTED));
+                            } else {
+                                self.want_person(&ctx, &s.author);
+                                if self.person_row(ui, &s.author).clicked() {
+                                    self.viewing = Some(s.author.clone());
+                                }
+                            }
+                            let id = online::sample_id(&s.url).to_owned();
+                            ui.horizontal(|ui| {
+                                let mine = self.user.is_some() && self.stats.mine.contains(&id);
+                                let color = if mine { Color32::from_rgb(255, 95, 120) } else { MUTED };
+                                let heart = RichText::new(format!("♥ {}", self.stats.likes.get(&id).copied().unwrap_or(0))).color(color);
+                                if ui.add_enabled(!self.liking.contains(&id), egui::Button::new(heart)).clicked() {
+                                    if self.user.is_none() || !online::has_token() {
+                                        self.start_login(&ctx);
+                                    } else {
+                                        let (id, on) = (id.clone(), !mine);
+                                        self.apply_like(&id, on); // đổi ngay, máy chủ trả lời sau
+                                        self.liking.insert(id.clone());
+                                        self.spawn(&ctx, move |tx, _| {
+                                            let r = online::set_like(&id, on);
+                                            let _ = tx.send(UiMsg::Liked(id, on, r));
+                                        });
+                                    }
+                                }
+                                ui.label(RichText::new(format!("↓ {}", self.stats.downloads.get(&id).copied().unwrap_or(0))).color(MUTED));
+                            });
+                            if ui.add_enabled(!busy, apply_button(&tr("Thêm"), false)).clicked() {
+                                if self.user.is_none() {
+                                    self.set_notice(tr("Hãy đăng nhập GitHub để thêm video mẫu."), false);
+                                    self.start_login(&ctx);
+                                } else {
+                                    self.downloading = true;
+                                    let sample = s.clone();
+                                    self.spawn(&ctx, move |tx, _| {
+                                        let _ = tx.send(UiMsg::Downloaded(online::download_sample(&sample)));
+                                    });
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        });
+        if self.downloading {
+            ui.label(tr("Đang tải…"));
+        }
+    }
+
     // ------------------------------------------------------------ vẽ giao diện
 
     fn status_text(&self) -> (String, Color32) {
         match &self.status {
             None => (tr("Đang kết nối tới rwp-player…"), MUTED),
             Some(Err(e)) => (format!("rwp-player: {e}"), Color32::from_rgb(230, 120, 90)),
+            Some(Ok(s)) if s.state == PlayerState::Idle && !s.error.is_empty() => {
+                    (trf("Không phát được: {0}", &[s.error.clone()]), Color32::from_rgb(240, 110, 100))
+            }
             Some(Ok(s)) => {
                 let ram = format!("RAM rwp-player: {}", fmt_bytes(s.ram_bytes));
                 let (t, c) = match s.state {
@@ -496,42 +1226,69 @@ impl StudioApp {
         }
     }
 
+    /// Video đang được chọn để xem ở ảnh lớn.
+    fn selected_path(&self, ctx: &egui::Context) -> Option<PathBuf> {
+        let picked: Option<PathBuf> = ctx.data(|d| d.get_temp(egui::Id::unique("sel")));
+        let current = self.status.as_ref().and_then(|s| s.as_ref().ok()).and_then(|s| s.wallpaper.clone()).map(PathBuf::from);
+        [picked, current].into_iter().flatten().find(|p| self.lib.iter().any(|e| &e.path == p)).or_else(|| self.lib.first().map(|e| e.path.clone()))
+    }
+
+    fn paint_backdrop(&mut self, ui: &egui::Ui) {
+        let rect = ui.max_rect();
+        let bg = Color32::from_rgba_unmultiplied(13, 15, 22, 175);
+        ui.painter().rect_filled(rect, 0.0, bg);
+        if !matches!(self.tab, Tab::Library) {
+            return;
+        }
+        // Ảnh mặc định khi chưa có video nào được chọn.
+        if self.default_bg.is_none() {
+            if let Ok(img) = image::load_from_memory(DEFAULT_BG) {
+                let img = img.to_rgba8();
+                let dim = [img.width() as usize, img.height() as usize];
+                self.default_bg = Some(ui.ctx().load_texture("default_bg", egui::ColorImage::from_rgba_unmultiplied(dim, &img), egui::TextureOptions::LINEAR));
+            }
+        }
+        let picked = self.selected_path(ui.ctx()).and_then(|p| self.thumbs.get(p.to_string_lossy().as_ref()).cloned());
+        let Some(t) = picked.or_else(|| self.default_bg.clone()) else { return };
+        let hero = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), (rect.height() * 0.72).min(480.0)));
+        let r = t.resolution_vec2().x / t.resolution_vec2().y / (hero.width() / hero.height());
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2((1.0 / r).min(1.0), r.min(1.0)));
+        let mid = hero.top() + hero.height() * 0.45;
+        let split = uv.top() + uv.height() * 0.45;
+        let mut img = egui::Mesh::with_texture(t.id());
+        for (y, v, c) in [(hero.top(), uv.top(), Color32::from_gray(210)), (mid, split, Color32::from_gray(190)), (hero.bottom(), uv.bottom(), Color32::TRANSPARENT)] {
+            for (x, u) in [(hero.left(), uv.left()), (hero.right(), uv.right())] {
+                img.vertices.push(egui::epaint::Vertex { pos: egui::pos2(x, y), uv: egui::pos2(u, v), color: c });
+            }
+        }
+        for row in [0, 2] {
+            img.add_triangle(row, row + 1, row + 3);
+            img.add_triangle(row, row + 3, row + 2);
+        }
+        ui.painter().add(img);
+        // Mờ dần xuống nền và sang trái để chữ dễ đọc.
+        let fade = |area: egui::Rect, c: [Color32; 4]| {
+            let mut m = egui::Mesh::default();
+            for (p, c) in [area.left_top(), area.right_top(), area.right_bottom(), area.left_bottom()].into_iter().zip(c) {
+                m.colored_vertex(p, c);
+            }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(0, 2, 3);
+            ui.painter().add(m);
+        };
+        let none = Color32::TRANSPARENT;
+        let mut left = hero;
+        left.max.x = hero.left() + hero.width() * 0.6;
+        let dark = Color32::from_black_alpha(170);
+        fade(left, [dark, none, none, none]);
+        if self.lib.is_empty() {
+            paint_start_title(ui, hero);
+        }
+    }
+
     fn ui_library(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let converting = self.job.is_some();
-
-        ui.horizontal_wrapped(|ui| {
-            let can_add = !converting && !self.picking && !self.busy;
-            if ui.add_enabled(can_add, egui::Button::new(RichText::new(tr("＋ Thêm video…")).size(15.0).strong().color(NIGHT)).fill(SKY).min_size(egui::vec2(170.0, 38.0))).clicked() {
-                self.pick_file(&ctx);
-            }
-            ui.separator();
-            ui.label(RichText::new(tr("Định dạng: Video GPU (H.264 / H.265)")).color(MUTED));
-            ui.separator();
-            ui.label(tr("FPS tối đa:"));
-            ui.add_enabled_ui(!converting, |ui| {
-                for fps in [15u32, 30, 60] {
-                    ui.radio_value(&mut self.convert_fps, fps, fps.to_string());
-                }
-            });
-        });
-        let target = worker::target_text(&self.settings, self.convert_mode);
-        let per_sec = worker::bytes_per_sec(&self.settings, self.convert_mode, self.convert_fps)
-            .map_or_else(|| tr("tùy kích thước video"), |b| trf("khoảng {0}", &[fmt_bytes(b)]));
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(trf("Đích: {0}", &[target.clone()])).strong());
-            if ui.small_button(tr("Đổi độ phân giải…")).clicked() {
-                self.tab = Tab::Settings;
-            }
-        });
-        ui.label(
-            RichText::new(trf(
-                "Video bất kỳ Windows giải mã được, bỏ âm thanh. Player giải mã bằng GPU; video phải cùng tỉ lệ khung hình với đích, khác tỉ lệ sẽ báo lỗi. Mỗi giây video chiếm {0} ổ cứng.",
-                &[per_sec],
-            ))
-            .small()
-            .color(MUTED),
-        );
 
         // Khung tiến trình chuyển đổi
         let mut cancel_clicked = false;
@@ -591,24 +1348,6 @@ impl StudioApp {
         }
 
         ui.add_space(10.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(trf("Dung lượng ổ cứng đang dùng: {0}", &[fmt_bytes(self.cache_bytes)])).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can = !converting && !self.busy;
-                let btn = egui::Button::new(RichText::new(tr("Xóa hết dữ liệu")).color(Color32::WHITE).strong())
-                    .fill(Color32::from_rgb(190, 45, 45));
-                if ui.add_enabled(can, btn).clicked() {
-                    self.confirm_delete_all = true;
-                }
-            });
-        });
-        ui.label(
-            RichText::new(trf("Thư mục: {0}", &[paths::cache_dir().display().to_string()]))
-                .small()
-                .color(MUTED),
-        );
-        ui.add_space(6.0);
 
         let current = self.status.as_ref().and_then(|s| s.as_ref().ok()).and_then(|s| s.wallpaper.clone());
         let player_state = self.status.as_ref().and_then(|s| s.as_ref().ok()).map(|s| s.state);
@@ -617,73 +1356,163 @@ impl StudioApp {
         let mut to_unapply = false;
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Chiều cao một thẻ, để co bố cục sao cho cửa sổ nhỏ không phải cuộn.
+            let n = ((ui.available_width() + 12.0) / 272.0).floor().max(1.0);
+            let card_h = (ui.available_width() - 12.0 * (n - 1.0)) / n * 9.0 / 16.0;
+            let view_h = ui.clip_rect().height();
+            let mut want_add = false;
             if self.lib.is_empty() {
-                ui.add_space(20.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(tr("Chưa có hình nền nào. Bấm “Thêm video…” để bắt đầu.")).color(MUTED));
-                });
+                let bottom = card_h + 130.0;
+                if view_h < 351.0 + bottom {
+                    ui.add_space((view_h - bottom).max(0.0));
+                } else {
+                // Giữ đúng khung bố cục như khi đã có video, để ô thêm không nhảy lên trên.
+                ui.add_space(130.0);
+                ui.label(RichText::new(" ").size(34.0).strong()); // giữ chỗ của tên video
+                let line = ui.text_style_height(&egui::TextStyle::Body);
+                ui.allocate_space(egui::vec2(1.0, line)); // chỗ của dòng thông số
+                ui.allocate_space(egui::vec2(1.0, 33.0)); // chỗ của hàng nút
+                ui.add_space(14.0);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(104.0, 60.0), egui::Sense::hover());
+                if let Some(t) = &self.default_bg {
+                    let k = t.resolution_vec2().x / t.resolution_vec2().y / (r.width() / r.height());
+                    let uv = egui::vec2((1.0 / k).min(1.0), k.min(1.0));
+                    egui::Image::new(t).uv(egui::Rect::from_center_size(egui::pos2(0.5, 0.5), uv)).corner_radius(10.0).paint_at(ui, r);
+                }
+                ui.painter().rect_stroke(r, 10.0, egui::Stroke::new(2.0, SKY), egui::StrokeKind::Outside);
+                ui.add_space(18.0);
+                }
+                ui.label(RichText::new(tr("Thư viện")).size(18.0).strong());
             }
-            for e in &self.lib {
-                let active = current.as_deref() == Some(&e.path.to_string_lossy());
-                card(active).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(&e.name).strong().size(16.5));
-                            match &e.header {
-                                Ok(h) => ui.label(trf(
-                                    "{0}×{1}  •  {2}  •  {3} FPS  •  {4} giây  •  {5}",
-                                    &[
-                                        h.width.to_string(),
-                                        h.height.to_string(),
-                                        h.codec.to_string(),
-                                        if (h.fps - h.fps.round()).abs() < 0.01 {
-                                            format!("{:.0}", h.fps)
-                                        } else {
-                                            format!("{:.2}", h.fps)
-                                        },
-                                        format!("{:.1}", h.duration),
-                                        fmt_bytes(e.size),
-                                    ],
-                                )),
-                                Err(err) => ui.colored_label(Color32::from_rgb(240, 110, 100), err),
-                            };
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // Player đã nạp video này (kể cả khi chưa phát được).
-                            let is_loaded = current.as_deref() == Some(&e.path.to_string_lossy());
-                            // "Đang dùng" chỉ khi player thật sự đang giữ hình: phát hoặc tạm dừng.
-                            // Nạp rồi mà vẫn Idle nghĩa là chưa phát được, phải cho áp dụng lại.
-                            let is_current = is_loaded && player_state != Some(PlayerState::Idle);
-                            if ui.add_enabled(!converting && !self.busy, egui::Button::new(tr("Xóa"))).clicked() {
-                                to_delete = Some(e.path.clone());
-                            }
-                            let label = if is_current {
-                                tr("Đang dùng")
-                            } else if is_loaded {
-                                tr("Áp dụng lại")
-                            } else {
-                                tr("Áp dụng")
-                            };
-                            if ui
-                                .add_enabled(e.header.is_ok() && !is_current && !self.busy, apply_button(&label, is_current))
-                                .clicked()
-                            {
-                                to_apply = Some(e.path.clone());
-                            }
-                            if is_loaded && ui.add_enabled(!self.busy, egui::Button::new(tr("Bỏ áp dụng"))).clicked() {
-                                to_unapply = true;
-                            }
-                        });
-                    });
+            let sel = self.selected_path(ui.ctx());
+            if let Some(e) = self.lib.iter().find(|e| Some(&e.path) == sel.as_ref()) {
+                let key = e.path.to_string_lossy();
+                let is_loaded = current.as_deref() == Some(key.as_ref());
+                let is_current = is_loaded && player_state != Some(PlayerState::Idle);
+                ui.add_space((view_h - 330.0 - card_h).clamp(0.0, 130.0));
+                ui.label(RichText::new(&e.name).size(34.0).strong().color(Color32::WHITE));
+                if let Ok(h) = &e.header {
+                    ui.label(RichText::new(format!("{}×{} · {} · {:.0} FPS · {}", h.width, h.height, h.codec, h.fps, fmt_bytes(e.size))).color(Color32::from_white_alpha(170)));
+                }
+                ui.horizontal(|ui| {
+                    let label = if is_current { tr("Đang dùng") } else if is_loaded { tr("Áp dụng lại") } else { tr("Áp dụng") };
+                    if ui.add_enabled(e.header.is_ok() && !is_current && !self.busy && !converting, apply_button(&label, is_current)).clicked() {
+                        to_apply = Some(e.path.clone());
+                    }
+                    if is_loaded && ui.add_enabled(!self.busy, egui::Button::new(tr("Bỏ áp dụng"))).clicked() {
+                        to_unapply = true;
+                    }
+                    if ui.add_enabled(!converting && !self.busy, egui::Button::new(tr("Xóa"))).clicked() {
+                        to_delete = Some(e.path.clone());
+                    }
                 });
+                ui.add_space(14.0);
+                // Cửa sổ thấp thì ẩn dải ảnh nhỏ (lưới bên dưới đã có đủ).
+                if view_h >= 470.0 { egui::ScrollArea::horizontal().id_salt("strip").show(ui, |ui| ui.horizontal(|ui| {
+                    for x in &self.lib {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(104.0, 60.0), egui::Sense::click());
+                        ui.painter().rect_filled(r, 10.0, SURFACE);
+                        if let Some(t) = self.thumbs.get(x.path.to_string_lossy().as_ref()) {
+                            egui::Image::new(t).corner_radius(10.0).paint_at(ui, r);
+                        }
+                        if x.path == e.path {
+                            ui.painter().rect_stroke(r, 10.0, egui::Stroke::new(2.0, SKY), egui::StrokeKind::Outside);
+                        }
+                        if resp.on_hover_text(&x.name).clicked() {
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("sel"), x.path.clone()));
+                        }
+                    }
+                })); }
+                ui.add_space(18.0);
+                ui.label(RichText::new(tr("Thư viện")).size(18.0).strong());
             }
+            let cols = ((ui.available_width() + 12.0) / 272.0).floor().max(1.0);
+            let w = ((ui.available_width() - 12.0 * (cols - 1.0)) / cols).floor();
+            let size = egui::vec2(w, (w * 9.0 / 16.0).floor());
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+            ui.horizontal_wrapped(|ui| {
+                for e in &self.lib {
+                    let key = e.path.to_string_lossy().into_owned();
+                    if !self.thumbs.contains_key(&key) {
+                        if let Ok(img) = image::open(e.path.with_extension("jpg")) {
+                            let img = img.to_rgba8();
+                            let dim = [img.width() as usize, img.height() as usize];
+                            let tex = ui.ctx().load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied(dim, &img), egui::TextureOptions::LINEAR);
+                            self.thumbs.insert(key.clone(), tex);
+                        }
+                    }
+                    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let is_loaded = current.as_deref() == Some(key.as_str());
+                    let is_current = is_loaded && player_state != Some(PlayerState::Idle);
+                    let can_apply = e.header.is_ok() && !is_current && !self.busy;
+                    ui.painter().rect_filled(rect, 14.0, SURFACE);
+                    if let Some(t) = self.thumbs.get(&key) {
+                        // Cắt cho vừa khung 16:9, không bóp méo.
+                        let r = t.resolution_vec2().x / t.resolution_vec2().y / (16.0 / 9.0);
+                        let uv = egui::vec2((1.0 / r).min(1.0), r.min(1.0));
+                        egui::Image::new(t).uv(egui::Rect::from_center_size(egui::pos2(0.5, 0.5), uv)).corner_radius(14.0).paint_at(ui, rect);
+                    }
+                    let shade = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 34.0), rect.max);
+                    ui.painter().rect_filled(shade, egui::CornerRadius { nw: 0, ne: 0, sw: 14, se: 14 }, Color32::from_black_alpha(150));
+                    ui.painter().with_clip_rect(shade).text(shade.left_center() + egui::vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, &e.name, egui::FontId::proportional(14.5), Color32::WHITE);
+                    let edge = if is_loaded { egui::Stroke::new(2.0, SKY) } else { egui::Stroke::NONE };
+                    ui.painter().rect_stroke(rect, 14.0, edge, egui::StrokeKind::Inside);
+                    let info = match &e.header {
+                        Ok(h) => format!("{}×{} · {} · {:.0} FPS · {:.1}s · {}", h.width, h.height, h.codec, h.fps, h.duration, fmt_bytes(e.size)),
+                        Err(err) => err.clone(),
+                    };
+                    if resp.on_hover_text(info).clicked() && can_apply && !converting {
+                        to_apply = Some(e.path.clone());
+                    }
+                    if is_loaded || ui.rect_contains_pointer(rect) {
+                        let at = |x: f32, width: f32| egui::Rect::from_min_size(rect.min + egui::vec2(x, 8.0), egui::vec2(width, 30.0));
+                        let label = if is_current { tr("Đang dùng") } else if is_loaded { tr("Áp dụng lại") } else { tr("Áp dụng") };
+                        if ui.place(at(8.0, 110.0), |ui: &mut egui::Ui| ui.add_enabled(can_apply, apply_button(&label, is_current))).clicked() {
+                            to_apply = Some(e.path.clone());
+                        }
+                        if is_loaded && ui.place(at(126.0, 100.0), |ui: &mut egui::Ui| ui.add_enabled(!self.busy, egui::Button::new(tr("Bỏ áp dụng")))).clicked() {
+                            to_unapply = true;
+                        }
+                        if ui.place(at(size.x - 62.0, 54.0), |ui: &mut egui::Ui| ui.add_enabled(!converting && !self.busy, egui::Button::new(tr("Xóa")))).clicked() {
+                            to_delete = Some(e.path.clone());
+                        }
+                    }
+                }
+                // Ô thêm video luôn nằm cuối lưới, cùng cỡ với thẻ video.
+                let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                let can_add = self.job.is_none() && !self.picking && !self.busy;
+                let hot = can_add && resp.hovered();
+                ui.painter().rect_filled(rect, 14.0, SURFACE);
+                ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, Color32::from_white_alpha(if hot { 120 } else { 60 })), egui::StrokeKind::Inside);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, tr("＋ Thêm video…").replace('＋', "+"), egui::FontId::proportional(18.0), if hot { Color32::WHITE } else { MUTED });
+                if resp.clicked() && can_add {
+                    want_add = true;
+                }
+            });
+            if want_add {
+                self.tab = Tab::Library;
+                self.pick_file(&ui.ctx().clone());
+            }
+            ui.add_space(16.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(worker::target_text(&self.settings, self.convert_mode)).on_hover_text(tr("Đổi độ phân giải…")).clicked() {
+                    self.tab = Tab::Settings;
+                }
+                for fps in [15u32, 30, 60] {
+                    ui.selectable_value(&mut self.convert_fps, fps, format!("{fps} FPS"));
+                }
+                if ui.add_enabled(!converting && !self.busy, egui::Button::new(tr("Xóa hết dữ liệu"))).on_hover_text(fmt_bytes(self.cache_bytes)).clicked() {
+                    self.confirm_delete_all = true;
+                }
+            });
         });
 
         if let Some(p) = to_apply {
             self.apply(p, &ctx);
         }
         if let Some(p) = to_delete {
+            let _ = std::fs::remove_file(p.with_extension("jpg"));
+            self.thumbs.remove(p.to_string_lossy().as_ref());
             self.delete_one(p, &ctx);
         }
         if to_unapply {
@@ -716,7 +1545,6 @@ impl StudioApp {
                             ui.label(RichText::new("×").size(18.0).color(MUTED));
                             size_input(ui, &tr("Cao"), &mut self.settings.custom_height);
                         });
-                        ui.label(RichText::new(tr("Bấm vào ô để gõ số, hoặc kéo chuột. Số chẵn, 128 đến 4096.")).small().color(MUTED));
                     }
                     ui.horizontal(|ui| {
                         ui.label("Codec:");
@@ -727,14 +1555,6 @@ impl StudioApp {
                 });
             }
         });
-        ui.label(
-            RichText::new(trf(
-                "Đích hiện tại: {0}. Áp dụng cho video thêm từ lần sau. H.265 nhẹ ổ cứng hơn ở độ phân giải cao; nếu máy không mã hóa được H.265 sẽ tự dùng H.264. Video phải cùng tỉ lệ khung hình với đích.",
-                &[worker::target_text(&self.settings, ConvMode::Gpu)],
-            ))
-            .small()
-            .color(MUTED),
-        );
         if !idle {
             ui.label(RichText::new(tr("Đang chuyển đổi, chưa đổi được độ phân giải.")).small().color(MUTED));
         }
@@ -766,7 +1586,6 @@ impl StudioApp {
                     ui.radio_value(&mut self.settings.fps, fps, format!("{fps} FPS"));
                 }
             });
-            ui.label(RichText::new(tr("Mặc định 60 FPS. 15/30 FPS tiết kiệm CPU/GPU hơn trên laptop.")).small().color(MUTED));
         });
         section(ui, |ui| self.ui_resolution(ui));
         section(ui, |ui| {
@@ -777,17 +1596,12 @@ impl StudioApp {
         });
         section(ui, |ui| {
             ui.label(RichText::new(tr("Hệ thống")).strong().size(16.0));
+            ui.checkbox(&mut self.settings.sync_all_monitors, tr("Đồng bộ hình nền trên tất cả màn hình"));
             ui.checkbox(&mut self.settings.autostart, tr("Khởi động nền động cùng Windows"));
+            ui.checkbox(&mut self.settings.check_updates, tr("Tự kiểm tra bản cập nhật (mỗi ngày một lần)"));
         });
         section(ui, |ui| {
             ui.label(RichText::new(tr("Màn hình khóa")).strong().size(16.0));
-            ui.label(
-                RichText::new(tr(
-                    "Windows không cho phát video ở màn hình khóa qua cách thông thường. Nút dưới chỉ đặt MỘT ảnh tĩnh làm hình nền khóa, không phải nền động.",
-                ))
-                .small()
-                .color(MUTED),
-            );
             if ui.add_enabled(!self.picking_lock, egui::Button::new(tr("Chọn ảnh làm màn hình khóa…"))).clicked() {
                 self.pick_lock_image(&ctx);
             }
@@ -814,14 +1628,6 @@ impl StudioApp {
 
         ui.add_space(18.0);
         ui.separator();
-        ui.label(
-            RichText::new(trf(
-                "Nhật ký của rwp-player: {0}",
-                &[paths::data_dir().join("player.log").display().to_string()],
-            ))
-            .small()
-            .color(MUTED),
-        );
     }
 
     fn ui_confirm_delete_all(&mut self, ctx: &egui::Context) {
@@ -862,31 +1668,73 @@ impl StudioApp {
 }
 
 impl eframe::App for StudioApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.paint_backdrop(ui);
+        resize_edges(ui);
         let ctx = ui.ctx().clone();
         self.drain_messages(&ctx);
 
         egui::Panel::top("tabs").frame(bar()).show_separator_line(false).show(ui, |ui| {
+            // Đăng ký trước các nút để nút vẫn được ưu tiên bấm.
+            let area = egui::Rect::from_min_size(ui.max_rect().min, egui::vec2(ui.max_rect().width(), 54.0));
+            let drag = ui.interact(area, egui::Id::unique("drag"), egui::Sense::click_and_drag());
+            if drag.double_clicked() {
+                let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+            } else if drag.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
             ui.add_space(10.0);
+            let total = ui.max_rect().width();
+            let widths = egui::Id::unique("bar_widths");
+            let (tabs_w, right_w): (f32, f32) = ui.data(|d| d.get_temp(widths)).unwrap_or((400.0, 300.0));
+            let mut new_w = (tabs_w, right_w);
+            let mut one_row = true;
             ui.horizontal(|ui| {
                 let tex = self.logo.get_or_insert_with(|| ui.ctx().load_texture("logo",
                     egui::ColorImage::from_rgba_unmultiplied([256, 256], include_bytes!("../icon.rgba")), egui::TextureOptions::LINEAR));
                 ui.image((tex.id(), egui::vec2(32.0, 32.0)));
                 ui.label(RichText::new("Sky Wallpaper").size(22.0).strong());
-                ui.add_space(16.0);
-                for (tab, name) in [(Tab::Library, tr("Thư viện")), (Tab::Settings, tr("Cài đặt"))] {
-                    let on = self.tab == tab;
-                    let text = RichText::new(name).strong().color(if on { NIGHT } else { MUTED });
-                    let button = egui::Button::new(text)
-                        .fill(if on { SKY } else { Color32::TRANSPARENT })
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(16.0)
-                        .min_size(egui::vec2(92.0, 32.0));
-                    if ui.add(button).clicked() {
-                        self.tab = tab;
-                    }
+                // Tab chỉ nằm cùng hàng khi đủ chỗ, không thì xuống hàng dưới.
+                let left = ui.min_rect().width();
+                one_row = left + tabs_w + right_w + 40.0 <= total;
+                if one_row {
+                    let room = total - left - tabs_w - right_w - 24.0;
+                    ui.add_space(((total - tabs_w) / 2.0 - left).min(room).max(16.0));
+                    new_w.0 = self.ui_tabs(ui);
                 }
+                new_w.1 = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                    for (icon, cmd) in [("✕", egui::ViewportCommand::Close), ("□", egui::ViewportCommand::Maximized(!max)), ("–", egui::ViewportCommand::Minimized(true))] {
+                        if ui.add(egui::Button::new(icon).frame(false).min_size(egui::vec2(30.0, 30.0))).clicked() {
+                            ui.ctx().send_viewport_cmd(cmd);
+                        }
+                    }
+                    let can_add = self.job.is_none() && !self.picking && !self.busy;
+                    let plus = egui::Button::new(RichText::new("+").size(18.0)).min_size(egui::vec2(34.0, 34.0));
+                    if ui.add_enabled(can_add, plus).on_hover_text(tr("＋ Thêm video…").replace('＋', "+")).clicked() {
+                        self.tab = Tab::Library;
+                        self.pick_file(&ui.ctx().clone());
+                    }
+                    self.ui_account(ui);
+                }).response.rect.width();
             });
+            if !one_row {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(((total - tabs_w) / 2.0).max(0.0));
+                    new_w.0 = self.ui_tabs(ui);
+                });
+            }
+            // Bề rộng đo được dùng cho khung hình sau (đổi ngôn ngữ, tên dài, nút cập nhật).
+            if new_w != (tabs_w, right_w) {
+                ui.data_mut(|d| d.insert_temp(widths, new_w));
+                ui.ctx().request_repaint();
+            }
             ui.add_space(6.0);
         });
 
@@ -929,9 +1777,33 @@ impl eframe::App for StudioApp {
             ui.add_space(4.0);
         });
 
-        let middle = egui::Frame::new().fill(NIGHT).inner_margin(18.0);
+        if let Some(code) = self.login_code.clone() {
+            egui::Window::new(tr("Đăng nhập GitHub")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
+                ui.label(tr("Nhập mã này trên trang GitHub vừa mở (đã chép sẵn):"));
+                ui.label(RichText::new(code).size(30.0).strong().monospace());
+                if ui.button(tr("Mở trang GitHub")).clicked() {
+                    crate::sys::open_url("https://github.com/login/device");
+                }
+                if ui.button(tr("Ẩn")).clicked() {
+                    self.login_code = None;
+                }
+            });
+        }
+
+        self.ui_terms(&ctx);
+        self.ui_submit_name(&ctx);
+
+        let middle = egui::Frame::new().inner_margin(18.0);
         egui::CentralPanel::default().frame(middle).show(ui, |ui| match self.tab {
             Tab::Library => self.ui_library(ui),
+            Tab::Samples => self.ui_samples(ui),
+            Tab::Profile => {
+                if let Some((text, is_err)) = &self.notice {
+                    let color = if *is_err { Color32::from_rgb(240, 110, 100) } else { Color32::from_rgb(120, 210, 150) };
+                    ui.colored_label(color, text);
+                }
+                self.ui_profile(ui);
+            }
             Tab::Settings => {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.ui_settings(ui));
             }

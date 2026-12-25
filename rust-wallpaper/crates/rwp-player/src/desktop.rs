@@ -12,7 +12,8 @@ use crate::util::log;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, ScreenToClient, HMONITOR, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, ScreenToClient, HDC, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -51,6 +52,54 @@ pub fn primary_rect() -> RECT {
             RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
         }
     }
+}
+
+/// Thông tin một màn hình đang kết nối.
+#[derive(Clone, Copy, Debug)]
+pub struct Monitor {
+    pub rect: RECT,
+    pub is_primary: bool,
+}
+
+unsafe extern "system" fn enum_monitors_cb(
+    hmon: HMONITOR,
+    _hdc: HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> BOOL {
+    let out = &mut *(lparam.0 as *mut Vec<Monitor>);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+        out.push(Monitor {
+            rect: mi.rcMonitor,
+            is_primary: (mi.dwFlags & MONITORINFOF_PRIMARY) != 0,
+        });
+    }
+    BOOL(1)
+}
+
+/// Liệt kê tất cả màn hình đang kết nối (màn hình chính đứng đầu).
+pub fn all_monitors() -> Vec<Monitor> {
+    let mut list: Vec<Monitor> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_monitors_cb),
+            LPARAM(&mut list as *mut _ as isize),
+        );
+    }
+    list.sort_by_key(|m| (!m.is_primary, m.rect.left, m.rect.top));
+    if list.is_empty() {
+        list.push(Monitor {
+            rect: primary_rect(),
+            is_primary: true,
+        });
+    }
+    list
 }
 
 /// Tần số quét hiện tại của màn hình chính (Hz), 0 nếu không đọc được.

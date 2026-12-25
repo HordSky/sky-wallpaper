@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod online;
+#[cfg(windows)]
 mod sys;
 #[cfg(windows)]
 mod worker;
@@ -24,7 +26,9 @@ fn main() {
             .with_title(sys::WINDOW_TITLE)
             .with_icon(eframe::egui::IconData { rgba: include_bytes!("../icon.rgba").to_vec(), width: 256, height: 256 })
             .with_inner_size([860.0, 640.0])
-            .with_min_inner_size([680.0, 480.0]),
+            .with_min_inner_size([680.0, 560.0])
+            .with_decorations(false)
+            .with_transparent(true),
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(

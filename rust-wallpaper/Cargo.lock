@@ -1722,7 +1722,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rwp-common"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "rwp-compiler"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "rayon",
  "rwp-common",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "rwp-dxvatest"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "rwp-common",
  "rwp-compiler",
@@ -1760,14 +1760,14 @@ version = "0.1.0"
 
 [[package]]
 name = "rwp-nv12test"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "rwp-pack"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "rwp-common",
  "rwp-compiler",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "rwp-player"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "embed-resource",
  "rwp-common",
@@ -1788,14 +1788,14 @@ dependencies = [
 
 [[package]]
 name = "rwp-spike"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "rwp-studio"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -1805,6 +1805,7 @@ dependencies = [
  "rwp-compiler",
  "serde",
  "serde_json",
+ "window-vibrancy",
  "windows",
 ]
 
@@ -2377,6 +2378,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "window-vibrancy"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9bec5a31f3f9362f2258fd0e9c9dd61a9ca432e7306cc78c444258f0dce9a9c"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "windows-sys 0.59.0",
+ "windows-version",
+]
+
+[[package]]
 name = "windows"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2540,6 +2556,15 @@ name = "windows-threading"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
+dependencies = [
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-version"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631"
 dependencies = [
  "windows-link 0.2.1",
 ]

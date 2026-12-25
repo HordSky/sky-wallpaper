@@ -72,6 +72,10 @@ pub struct AppSettings {
     pub custom_codec: CustomCodec,
     /// Ngôn ngữ giao diện: mã như `vi`, `en`, `zh`… Rỗng = tự theo ngôn ngữ Windows.
     pub language: String,
+    /// Studio tự hỏi GitHub xem có bản mới không.
+    pub check_updates: bool,
+    /// Phát cùng một hình nền đồng bộ trên tất cả các màn hình.
+    pub sync_all_monitors: bool,
 }
 
 impl Default for AppSettings {
@@ -89,6 +93,8 @@ impl Default for AppSettings {
             custom_native: false,
             custom_codec: CustomCodec::Auto,
             language: String::new(),
+            check_updates: true,
+            sync_all_monitors: false,
         }
     }
 }
@@ -222,5 +228,6 @@ mod tests {
         assert_eq!(s.convert_preset, ResolutionPreset::P1080);
         assert_eq!(s.custom_codec, CustomCodec::Auto);
         assert!(!s.custom_native);
+        assert!(!s.sync_all_monitors);
     }
 }
