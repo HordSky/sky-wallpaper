@@ -1506,7 +1506,7 @@ impl StudioApp {
                 if ui.button(worker::target_text(&self.settings, self.convert_mode)).on_hover_text(tr("Đổi độ phân giải…")).clicked() {
                     self.tab = Tab::Settings;
                 }
-                for fps in [15u32, 30, 60] {
+                for fps in [15u32, 30, 60, 120, 240] {
                     ui.selectable_value(&mut self.convert_fps, fps, format!("{fps} FPS"));
                 }
                 if ui.add_enabled(!converting && !self.busy, egui::Button::new(tr("Xóa hết dữ liệu"))).on_hover_text(fmt_bytes(self.cache_bytes)).clicked() {
@@ -1590,7 +1590,7 @@ impl StudioApp {
         section(ui, |ui| {
             ui.label(RichText::new(tr("Tốc độ khung hình phát")).strong().size(16.0));
             ui.horizontal(|ui| {
-                for fps in [15u32, 30, 60] {
+                for fps in [15u32, 30, 60, 120, 240] {
                     ui.radio_value(&mut self.settings.fps, fps, format!("{fps} FPS"));
                 }
             });

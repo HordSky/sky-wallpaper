@@ -17,10 +17,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Memory::{SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS};
+use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS};
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, GetCurrentProcess, GetCurrentProcessId, SetWaitableTimer,
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+    CreateWaitableTimerExW, GetCurrentProcess, GetCurrentProcessId, ProcessPowerThrottling,
+    SetProcessInformation, SetWaitableTimer, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -127,17 +129,41 @@ pub fn private_working_set() -> u64 {
     memory_counters().private_ws
 }
 
-/// Thu nhỏ Working Set về mức tối thiểu.
+/// Bật/tắt Efficiency mode (EcoQoS) của Windows để giữ RAM/điện năng thấp khi chạy nền.
+/// Tự tắt khi đang phát ở 120 FPS để không bị đẩy sang E-core gây hụt khung hình.
+pub fn set_efficiency_mode(on: bool) {
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: if on { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+    };
+    unsafe {
+        let _ = SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            &state as *const _ as *const c_void,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        );
+    }
+}
+
+/// Thu nhỏ Working Set về mức tối thiểu và gộp/trả lại trang heap rảnh cho OS.
 pub fn trim_memory() {
     if measure::options().no_trim {
         return; // chế độ đo bộ nhớ thật: không để trim che số liệu
     }
     unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, windows::Win32::System::Memory::HEAP_FLAGS(0));
+        }
         let p = GetCurrentProcess();
         let _ = EmptyWorkingSet(p);
         let _ = SetProcessWorkingSetSizeEx(p, usize::MAX, usize::MAX, SETPROCESSWORKINGSETSIZEEX_FLAGS(0));
     }
 }
+
+/// Mức RAM mục tiêu (Private Working Set): vượt ngưỡng này sau vòng 1 sẽ tự thu gọn.
+const SOFT_RAM_CAP: u64 = 5 * 1024 * 1024;
 
 /// Thông tin của hình nền đang nạp, dùng chung cho BC1 (v1) và H.264 (v2).
 #[derive(Clone, Copy)]
@@ -166,6 +192,8 @@ pub struct App {
     elapsed_100ns: i64,
     last_tick: i64,
     last_frame: Option<u32>,
+    /// Đã thu gọn RAM ngay sau khi phát xong vòng đầu tiên của hình nền hiện tại chưa.
+    first_loop_trimmed: bool,
     /// Mốc gốc của lưới thời gian; các khe là `origin + n × chu kỳ`.
     origin: i64,
     next_deadline: i64,
@@ -226,6 +254,7 @@ impl App {
             elapsed_100ns: 0,
             last_tick: now,
             last_frame: None,
+            first_loop_trimmed: false,
             origin: now,
             next_deadline: now,
             next_watch: now,
@@ -251,6 +280,7 @@ impl App {
             }
         }
         self.rearm();
+        set_efficiency_mode(self.state != PlayerState::Playing || self.settings.fps <= 60);
         trim_memory();
     }
 
@@ -281,6 +311,7 @@ impl App {
                     self.state = PlayerState::Playing;
                     self.last_error = None;
                     log("Trạng thái: tiếp tục phát (từ khung đang giữ)");
+                    set_efficiency_mode(self.settings.fps <= 60);
                     self.reset_clock();
                     return;
                 }
@@ -293,6 +324,7 @@ impl App {
                         self.last_error = None;
                         self.failures = 0;
                         log("Trạng thái: đang phát");
+                        set_efficiency_mode(self.settings.fps <= 60);
                         trim_memory();
                     }
                     Err(e) => {
@@ -321,10 +353,14 @@ impl App {
                     log(&format!("Trạng thái: {other:?} (đã nhả GPU + file handle)"));
                 } else {
                     // HardPause / ManualPause: giữ nguyên khung hình hiện tại trên desktop,
-                    // dừng vòng vẽ để CPU về ~0% và tiếp tục ngay khi hết tạm dừng.
+                    // dừng vòng vẽ để CPU về ~0%, đồng thời trả lại bộ đệm khung tạm.
+                    if let Some(v) = self.video.as_mut() {
+                        v.release_frame_buf();
+                    }
                     log(&format!("Trạng thái: {other:?} (giữ khung hình hiện tại)"));
                 }
                 self.state = other;
+                set_efficiency_mode(true);
                 trim_memory();
             }
         }
@@ -351,6 +387,7 @@ impl App {
         self.reader = None; // đóng handle file + giải phóng vùng đệm 4 KB-aligned
         self.video = None; // v2: đóng file + bộ đệm đọc + trạng thái giải mã
         self.last_frame = None;
+        self.first_loop_trimmed = false;
         if let Some(m) = self.metrics.as_mut() {
             m.forget_position();
         }
@@ -370,6 +407,7 @@ impl App {
         self.gfx = None;
         self.vgfx = None;
         self.video = None; // trạng thái giải mã gắn với decoder cũ nên phải bỏ; nạp lại khi bắt đầu phát
+        self.first_loop_trimmed = false;
     }
 
     fn ensure_windows(&mut self, all: bool) -> Result<(Vec<(HWND, u32, u32)>, desktop::Layout), String> {
@@ -427,6 +465,7 @@ impl App {
         log(&format!("Bề mặt sẵn sàng: kiểu desktop {layout:?}, {}", gfx.description));
         self.gfx = Some(gfx);
         self.last_frame = None;
+        self.first_loop_trimmed = false;
         self.render_current().map_err(|e| match e {
             GfxError::DeviceLost => "thiết bị đồ họa bị mất".to_string(),
             GfxError::Other(s) => s,
@@ -494,7 +533,12 @@ impl App {
         let t1 = qpc_now();
         let timing = vg.present(surface)?;
         video.mark_shown(surface);
+        let wrapped = self.last_frame.is_some_and(|prev| idx < prev);
         self.last_frame = Some(idx);
+        if !self.first_loop_trimmed && wrapped {
+            self.first_loop_trimmed = true;
+            trim_memory();
+        }
         if let Some(m) = self.metrics.as_mut() {
             let step = (file_fps / play_fps.min(file_fps).max(1)).max(1);
             m.frame(idx, frame_count, step, t1 - t0, timing.submit, timing.present);
@@ -516,7 +560,12 @@ impl App {
         let ptr: *const c_void = reader.read_frame(idx).map_err(GfxError::Other)?;
         let t1 = qpc_now();
         let timing = gfx.upload_and_present(ptr)?;
+        let wrapped = self.last_frame.is_some_and(|prev| idx < prev);
         self.last_frame = Some(idx);
+        if !self.first_loop_trimmed && wrapped {
+            self.first_loop_trimmed = true;
+            trim_memory();
+        }
         if let Some(m) = self.metrics.as_mut() {
             let step = (file_fps / play_fps.min(file_fps).max(1)).max(1);
             m.frame(idx, frame_count, step, t1 - t0, timing.submit, timing.present);
@@ -608,8 +657,10 @@ impl App {
         }
 
         if now >= self.next_trim {
-            self.next_trim = now + ms_to_qpc(30_000);
-            trim_memory();
+            self.next_trim = now + ms_to_qpc(10_000);
+            if private_working_set() >= SOFT_RAM_CAP {
+                trim_memory();
+            }
         }
 
         let after = qpc_now();
@@ -802,6 +853,7 @@ impl App {
                     self.retry_at = 0;
                 }
                 self.sync_state();
+                set_efficiency_mode(self.state != PlayerState::Playing || self.settings.fps <= 60);
                 self.reset_clock();
                 IpcResponse::Ok
             }

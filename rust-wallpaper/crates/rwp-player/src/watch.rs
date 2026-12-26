@@ -27,10 +27,11 @@ struct Ctx<'a> {
     found: Option<PauseReason>,
 }
 
-fn class_name(hwnd: HWND) -> String {
+fn is_shell_class(hwnd: HWND) -> bool {
     let mut buf = [0u16; 96];
-    let n = unsafe { GetClassNameW(hwnd, &mut buf) };
-    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) }.max(0) as usize;
+    let slice = &buf[..n];
+    SHELL_CLASSES.iter().any(|cls| cls.len() == slice.len() && cls.encode_utf16().eq(slice.iter().copied()))
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {
@@ -63,8 +64,7 @@ fn classify(hwnd: HWND, c: &Ctx) -> Option<PauseReason> {
         if ex & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0 {
             return None;
         }
-        let cls = class_name(hwnd);
-        if SHELL_CLASSES.iter().any(|s| *s == cls) {
+        if is_shell_class(hwnd) {
             return None;
         }
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);

@@ -1722,7 +1722,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rwp-common"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "rwp-compiler"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "rayon",
  "rwp-common",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "rwp-dxvatest"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "rwp-common",
  "rwp-compiler",
@@ -1760,14 +1760,14 @@ version = "0.1.0"
 
 [[package]]
 name = "rwp-nv12test"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "rwp-pack"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "rwp-common",
  "rwp-compiler",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "rwp-player"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "embed-resource",
  "rwp-common",
@@ -1788,14 +1788,14 @@ dependencies = [
 
 [[package]]
 name = "rwp-spike"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "rwp-studio"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "eframe",
  "embed-resource",

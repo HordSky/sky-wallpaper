@@ -48,7 +48,7 @@ pub enum CustomCodec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
-    /// Tốc độ khung hình phát: 15 / 30 / 60.
+    /// Tốc độ khung hình phát: 15 / 30 / 60 / 120 / 240.
     pub fps: u32,
     /// Hard Pause khi có cửa sổ khác phủ kín màn hình.
     pub pause_on_fullscreen: bool,
@@ -124,7 +124,7 @@ impl AppSettings {
 
     /// Ép giá trị về miền hợp lệ.
     pub fn normalized(mut self) -> Self {
-        if !matches!(self.fps, 15 | 30 | 60) {
+        if !matches!(self.fps, 15 | 30 | 60 | 120 | 240) {
             self.fps = 60;
         }
         self.custom_width = norm_dim(self.custom_width, 1920);

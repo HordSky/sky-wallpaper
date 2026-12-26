@@ -73,11 +73,10 @@ impl Stream {
             }
             v => return Err(format!("Phiên bản .rwp {v} chưa được hỗ trợ")),
         };
-        let cap = h.max_frame_size as usize;
         Ok(Stream {
             reader,
             session,
-            buf: Vec::with_capacity(cap),
+            buf: Vec::new(),
             shown: [0; 2],
             shown_len: 0,
             decoded: None,
@@ -92,6 +91,11 @@ impl Stream {
 
     pub fn is_hevc(&self) -> bool {
         matches!(self.session, DecoderSession::Hevc(_))
+    }
+
+    /// Giải phóng bộ đệm khung tạm khi tạm dừng (sẽ tự cấp lại khi tiếp tục phát).
+    pub fn release_frame_buf(&mut self) {
+        self.buf = Vec::new();
     }
 
     /// Giải mã khung `i` (khung kế tiếp mà `reader` sẽ đọc) bằng `decode(mặt, tham số ảnh, các slice)`.

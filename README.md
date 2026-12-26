@@ -4,7 +4,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 
 ## Table of contents
 
-- [What's new in 1.2.0](#whats-new-in-120)
+- [What's new in 1.2.2](#whats-new-in-122)
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
 - [System requirements](#system-requirements)
@@ -17,15 +17,17 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [Status / roadmap](#status--roadmap)
 - [License](#license)
 
-## What's new in 1.2.0
+## What's new in 1.2.2
 
-This release also includes everything prepared for 1.0.3, which was never published.
-
-- **New look:** new logo, custom title bar, glass style, water backdrop with a greeting when the library is empty, and a layout that adapts to small windows.
-- **Community samples:** sign in with GitHub, add sample videos, submit your own for review, open uploader profiles, set a display name, like videos and see download counts. Popular videos are listed first.
-- **All monitors:** optional setting to show the wallpaper on every screen (off by default).
-- **In-app updates:** the app checks for new versions and verifies SHA-256 before installing.
-- **Fix:** when H.265 conversion fails on long-term references, the app falls back to H.264.
+- **120 FPS & 240 FPS support:** added 120 FPS and 240 FPS options for both video conversion and playback frame rate (alongside 15, 30, and 60 FPS).
+- **Smart Efficiency mode (EcoQoS):** the background player automatically enables Windows EcoQoS (`ProcessPowerThrottling`) when idle, paused, or playing at ≤ 60 FPS to keep memory and power usage low, and automatically disables it at 120 / 240 FPS to avoid frame drops on E-cores.
+- **Lower, steadier memory usage:**
+  - Reduced the sequential read buffer from 512 KB to 32 KB (while keeping a 512 KB write buffer for fast conversion).
+  - Streamed frame index validation in 4 KB chunks instead of allocating the full raw index buffer.
+  - Allocated the per-frame decode buffer lazily and released it when paused.
+  - Eliminated per-window `String` allocations when checking fullscreen/maximized windows.
+  - Added `HeapCompact` to `trim_memory()`, triggered once immediately after the first loop completes and then only when private working set is ≥ 5 MB (checked every 10 seconds).
+- **Version metadata:** updated `FileVersion` / `ProductVersion` in `rwp-player.exe` and `rwp-studio.exe` to match the release version.
 
 ## Why Sky Wallpaper
 
@@ -37,21 +39,24 @@ Sky Wallpaper's background player is a minimal, purpose-built Win32 process buil
 |---|---|
 | Wallpaper Engine | ~20–60 MB |
 | Lively Wallpaper | ~150–330 MB |
-| **Sky Wallpaper** | **~3–7 MB** |
+| **Sky Wallpaper** | **~2–5 MB** |
 
 Notes on that table:
 - The Wallpaper Engine / Lively figures are commonly reported public numbers for those apps, not measured side-by-side on the identical machine in this repo — treat them as context for scale, not a controlled lab benchmark.
-- The Sky Wallpaper number was measured on one developer machine with a few test videos (about 3 MB to 7 MB depending on the video). It has not yet been measured across many machines or at every resolution and frame rate.
+- The Sky Wallpaper number was measured on one developer machine with a few test videos (typically about 2–5 MB with Efficiency mode / automatic trimming enabled). It has not yet been measured across many machines or at every resolution and frame rate.
 
 ## Features
 
 - **Add any video as wallpaper.** Pick an `.mp4`, `.mkv`, or other video file Windows can decode, and Sky Wallpaper converts it once into a GPU-ready format (H.264 or H.265). The converted copy — not the original file — is what gets played on loop as your desktop background, so playback is smooth and cheap on CPU regardless of the source file's original codec or container.
 - **Resolution control.** Convert at 720p, 1080p, 2K, 4K, or set a custom resolution. Higher resolutions look sharper on large/high-DPI monitors but use more disk space per video. H.265 produces smaller files than H.264 at the same resolution and quality; if your PC's GPU can't encode H.265, the converter automatically falls back to H.264 so conversion still succeeds.
-- **Adjustable playback frame rate.** Choose 15, 30, or 60 FPS for playback. Lower frame rates reduce CPU/GPU load, which is useful on laptops running on battery or on lower-powered machines.
+- **Adjustable playback frame rate.** Choose 15, 30, 60, 120, or 240 FPS for playback (capped by your monitor's refresh rate). Lower frame rates reduce CPU/GPU load, which is useful on laptops running on battery or on lower-powered machines.
 - **Library management.** Every video you've converted shows up in the Library tab with its resolution, codec, frame rate, duration, and disk space used. You can:
   - Switch which one is active as your current wallpaper with a single click ("In use").
   - Delete a single wallpaper you no longer want, freeing its disk space immediately (the app shows you how much space was freed).
   - Delete all converted data at once if you want to start fresh.
+- **Community samples.** Sign in with GitHub, browse and add sample videos, submit your own for review, open uploader profiles, set a display name, like videos, and see download counts.
+- **Optional multi-monitor sync.** Show the same wallpaper across all connected monitors (off by default).
+- **In-app updates.** Automatically checks for new releases on GitHub and verifies SHA-256 before installing.
 - **Transparent about disk and memory usage.** The Library screen shows total disk space in use and where the cache folder lives on disk (`%LOCALAPPDATA%\RustWallpaper\cache`). The status bar at the bottom of the window shows the current playback frame position and the background player's live RAM usage in real time — the number isn't just a marketing claim, you can watch it yourself while it's running.
 - **English, Vietnamese and 13 other interface languages.** Switch the display language from Settings at any time; takes effect immediately.
 - **Runs as a separate background process.** The video player that actually renders the wallpaper is a different, lightweight process from the Studio window you interact with. Closing the Studio UI does not stop the wallpaper — it keeps playing in the background using its own small footprint.
@@ -65,18 +70,20 @@ Notes on that table:
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.0-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.2-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
 5. Choose the target resolution and max FPS (or use the defaults) and confirm. The app converts the video once — this can take anywhere from a few seconds to a couple of minutes depending on the video's length and your chosen resolution.
 6. Once conversion finishes, the video is applied as your desktop wallpaper automatically and marked "In use" in the Library.
 
+> **Note on Windows SmartScreen / Smart App Control:** Current installers are not yet digitally signed, so Windows 11 Smart App Control or SmartScreen may block or warn on them. Automated Windows builds via GitHub Actions are set up, and an application for free open-source code signing through the **SignPath Foundation** is pending review. You can also verify release SHA-256 digests on the Releases page or build from source.
+
 ## How to use it
 
 - **Switch wallpapers:** open Library, click "In use" on any other converted video in your list to make it the active wallpaper.
 - **Free up disk space:** click "Delete" on a video you no longer want, or "Delete all data" to clear everything in the cache folder and start over.
-- **Change playback smoothness vs. battery life:** go to Settings → Playback frame rate, pick 15/30/60 FPS.
+- **Change playback smoothness vs. battery life:** go to Settings → Playback frame rate, pick 15/30/60/120/240 FPS.
 - **Change quality vs. disk space for future conversions:** go to Settings → Conversion resolution.
 - **Change the app's display language:** go to Settings → Language.
 - **Check it's actually running and how much it's using:** look at the status bar at the bottom of the Studio window, or open Task Manager and search "sky" — you should see `Sky Wallpaper - Background` as a separate process from the Studio window.
@@ -89,6 +96,7 @@ The architecture that gets Sky Wallpaper's memory down to single-digit megabytes
 2. **The player is a dedicated, minimal process.** `rwp-player` does nothing except read the converted video, decode it with the GPU through Direct3D 11 / DXVA, and present the decoded frames (see [Display paths and fallback](#display-paths-and-fallback)) — no browser engine, no scripting runtime, no general-purpose UI toolkit loaded into that process.
 3. **The Studio UI is a separate process.** The window you interact with to manage your library and settings is a different process from the one actually rendering your wallpaper. You can close the Studio window to get it out of your way, and the wallpaper keeps playing from the lightweight player process alone.
 4. **Decoding is GPU-accelerated**, so the CPU and system RAM aren't doing the heavy lifting of video decode — that work happens on dedicated hardware on your GPU, which is also why CPU usage stays low (around 1% in Task Manager during testing) even while actively playing video.
+5. **Smart Efficiency mode & trimming.** `rwp-player` enables Windows EcoQoS (`ProcessPowerThrottling`) when idle, paused, or playing at ≤ 60 FPS (and turns it off at 120 / 240 FPS for smoother pacing), uses a compact 32 KB read buffer, releases its decode buffer while paused, and compacts/trims its working set after the first loop or whenever private working set reaches 5 MB.
 
 ## Display paths and fallback
 
@@ -113,7 +121,7 @@ The fallback has not yet been confirmed on the affected hardware. `%LOCALAPPDATA
 
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.0.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.2.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -130,7 +138,7 @@ This produces `rwp-studio.exe` and `rwp-player.exe` under `target\release\`. To 
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.0-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.2-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
@@ -153,13 +161,19 @@ Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
 
+**Shipped in 1.2.2:** 120 FPS and 240 FPS options for conversion and playback; automatic Windows Efficiency mode (EcoQoS) when idle, paused, or at ≤ 60 FPS (disabled at 120 / 240 FPS); 32 KB read buffer, chunked index loading, lazy/freed decode buffer on pause, stack-only window class check, `HeapCompact` trimming after the first loop and whenever private working set is ≥ 5 MB; updated exe version metadata.
+
+**Shipped in 1.2.1:** fixed horizontal overflow in the Samples tab so video cards wrap cleanly into responsive rows based on window width.
+
+**Shipped in 1.2.0** (includes unreleased 1.0.3 work): new logo, custom title bar, glass style, water backdrop and empty-library greeting, adaptive layout for small windows; GitHub sign-in and community samples (profiles, display names, likes, download counts); optional multi-monitor wallpaper sync; in-app updates with SHA-256 verification; H.264 fallback when H.265 conversion fails on long-term references.
+
 **In 1.0.2:** a second display path for PCs where applying failed with `CreateDecodeSwapChain` (0x80070057), not yet confirmed on the affected hardware; videos with a different aspect ratio can now be added; long file names are handled; the Visual C++ Redistributable is no longer required.
 
 **Shipped in 1.0.1:** fixed videos with spaces or special characters in the file path; the cache folder is now created automatically (fixes an error on fresh installs).
 
 **Shipped in 1.0.0:** video-to-wallpaper conversion (H.264/H.265, multiple resolution presets), adjustable playback frame rate, library management (switch/delete/delete-all), live RAM/frame readout, English/Vietnamese UI, no-admin-required installer.
 
-**Planned for later versions:** desktop widgets (clock and similar small overlays), weather display, now-playing music info, and a community-contributed skin library.
+**Planned for later versions:** digitally signed installers (SignPath Foundation application submitted), desktop widgets (clock and similar small overlays), weather display, now-playing music info, and a community-contributed skin library.
 
 ## License
 

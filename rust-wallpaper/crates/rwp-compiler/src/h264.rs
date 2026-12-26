@@ -36,12 +36,12 @@ fn media(e: &'static str) -> CompileError {
     CompileError::Media(e.to_string())
 }
 
-/// FPS dạng phân số: ưu tiên 24/30/60/120 kiểu NTSC (x1000/1001) khi rất sát, rồi tới số nguyên gần nhất.
+/// FPS dạng phân số: ưu tiên 24/30/60/120/240 kiểu NTSC (x1000/1001) khi rất sát, rồi tới số nguyên gần nhất.
 pub fn fps_fraction(f: f64) -> Option<(u32, u32)> {
     if !f.is_finite() || !(1.0..=240.0).contains(&f) {
         return None;
     }
-    for base in [24u32, 30, 60, 120] {
+    for base in [24u32, 30, 60, 120, 240] {
         let ntsc = f64::from(base) * 1000.0 / 1001.0;
         if (f - ntsc).abs() / f < 0.0004 {
             return Some((base * 1000, 1001));

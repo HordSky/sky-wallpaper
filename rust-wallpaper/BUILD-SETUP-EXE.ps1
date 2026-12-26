@@ -2,7 +2,7 @@
 # Yêu cầu máy đã có: Rust (rustup + target x86_64-pc-windows-msvc, mặc định khi cài rustup trên Windows)
 #                    và NSIS (makensis) - tải tại https://nsis.sourceforge.io/Download rồi thêm vào PATH,
 #                    hoặc cài bằng: winget install NSIS.NSIS
-# Kết quả: .\SkyWallpaper-1.2.1-setup.exe
+# Kết quả: .\SkyWallpaper-1.2.2-setup.exe
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -29,7 +29,7 @@ cargo build --release -p rwp-studio -p rwp-player
 if ($LASTEXITCODE -ne 0) { throw "cargo build loi, dung lai (khong dong goi ban cu)." }
 
 $bin = Join-Path $root "target\release"
-$out = Join-Path $root "SkyWallpaper-1.2.1-setup.exe"
+$out = Join-Path $root "SkyWallpaper-1.2.2-setup.exe"
 $icon = Join-Path $root "crates\rwp-studio\sky.ico"
 $nsi = Join-Path $root "installer\sky-wallpaper.nsi"
 

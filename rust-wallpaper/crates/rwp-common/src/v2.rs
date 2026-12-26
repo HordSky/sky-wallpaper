@@ -41,8 +41,10 @@ pub const VERSION_V2: u32 = 2;
 pub const VERSION_V3: u32 = 3;
 pub const HEADER_SIZE_V2: usize = 4096;
 pub const ENTRY_SIZE: usize = 16;
-/// Bộ đệm đọc tuần tự (đúng bộ đệm Windows 512 KB trong kế hoạch).
-pub const READ_BUFFER: usize = 512 * 1024;
+/// Bộ đệm đọc tuần tự nhỏ để tiết kiệm RAM cho `rwp-player` (Windows đã có cache file ở kernel).
+pub const READ_BUFFER: usize = 32 * 1024;
+/// Bộ đệm ghi lớn hơn để chuyển đổi video nhanh.
+pub const WRITE_BUFFER: usize = 512 * 1024;
 pub const MAX_PARAM_SET: usize = 1024;
 pub const MAX_FRAME_SIZE: u32 = 8 << 20;
 pub const MAX_FRAMES: u32 = 1 << 20;
@@ -447,7 +449,7 @@ impl Writer {
         let mut f = File::create(path)?;
         f.write_all(&vec![0u8; HEADER_SIZE_V2])?; // chỗ giữ header, ghi lại ở finish
         Ok(Writer {
-            out: BufWriter::with_capacity(READ_BUFFER, f),
+            out: BufWriter::with_capacity(WRITE_BUFFER, f),
             info,
             entries: Vec::new(),
             pos: HEADER_SIZE_V2 as u64,
@@ -522,7 +524,7 @@ impl Writer {
 // Đọc
 // ---------------------------------------------------------------------------
 
-/// Mở file, kiểm tra header + bảng chỉ mục, đọc khung tuần tự qua bộ đệm 512 KB.
+/// Mở file, kiểm tra header + bảng chỉ mục, đọc khung tuần tự qua bộ đệm 32 KB.
 pub struct Reader {
     file: BufReader<File>,
     pub header: HeaderV2,
@@ -542,9 +544,44 @@ impl Reader {
             return Err(V2Error::Truncated { expected, actual });
         }
         f.seek(SeekFrom::Start(header.index_offset))?;
-        let mut raw = vec![0u8; header.frame_count as usize * ENTRY_SIZE];
-        f.read_exact(&mut raw).map_err(|_| V2Error::TooShort)?;
-        let entries = parse_index(&raw, &header)?;
+        let n = header.frame_count as usize;
+        let mut entries = Vec::with_capacity(n);
+        let mut chunk = [0u8; 256 * ENTRY_SIZE];
+        let mut pos = HEADER_SIZE_V2 as u64;
+        let mut max = 0u32;
+        let mut rem = n;
+        while rem > 0 {
+            let take = rem.min(256);
+            let slice = &mut chunk[..take * ENTRY_SIZE];
+            f.read_exact(slice).map_err(|_| V2Error::TooShort)?;
+            for i in 0..take {
+                let o = i * ENTRY_SIZE;
+                let e = Entry {
+                    offset: u64_at(slice, o),
+                    size: u32_at(slice, o + 8),
+                    flags: u32_at(slice, o + 12),
+                };
+                if e.offset != pos {
+                    return Err(V2Error::BadIndex("các khung không liền nhau"));
+                }
+                if e.size == 0 || e.size > header.max_frame_size {
+                    return Err(V2Error::BadIndex("kích thước khung sai"));
+                }
+                pos = pos.checked_add(u64::from(e.size)).ok_or(V2Error::BadIndex("tràn số"))?;
+                max = max.max(e.size);
+                entries.push(e);
+            }
+            rem -= take;
+        }
+        if pos != HEADER_SIZE_V2 as u64 + header.data_size {
+            return Err(V2Error::BadIndex("tổng kích thước khung không khớp data_size"));
+        }
+        if max != header.max_frame_size {
+            return Err(V2Error::BadIndex("max_frame_size không khớp"));
+        }
+        if !entries[0].is_idr() {
+            return Err(V2Error::BadIndex("khung đầu không phải IDR"));
+        }
         f.seek(SeekFrom::Start(HEADER_SIZE_V2 as u64))?;
         Ok(Reader { file: BufReader::with_capacity(READ_BUFFER, f), header, entries, next: 0 })
     }
