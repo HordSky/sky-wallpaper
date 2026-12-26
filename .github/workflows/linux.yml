@@ -1,0 +1,44 @@
+name: Linux Core Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'rust-wallpaper/crates/rwp-common/**'
+      - 'rust-wallpaper/crates/rwp-h264/**'
+      - 'rust-wallpaper/crates/rwp-hevc/**'
+      - 'linux/**'
+      - '.github/workflows/linux.yml'
+  pull_request:
+    paths:
+      - 'rust-wallpaper/crates/rwp-common/**'
+      - 'rust-wallpaper/crates/rwp-h264/**'
+      - 'rust-wallpaper/crates/rwp-hevc/**'
+      - 'linux/**'
+      - '.github/workflows/linux.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test-core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust-wallpaper
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-wallpaper
+
+      - name: Test cross-platform core crates
+        run: cargo test -p rwp-common -p rwp-h264 -p rwp-hevc

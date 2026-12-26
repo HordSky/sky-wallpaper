@@ -154,6 +154,82 @@ pub mod client {
     }
 }
 
+#[cfg(unix)]
+pub mod client {
+    //! Phía Studio trên Linux/Unix: gửi một lệnh tới daemon qua Unix Domain Socket.
+
+    use super::{IpcCommand, IpcResponse};
+    use std::fmt;
+    use std::io::{ErrorKind, Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    #[derive(Debug, Clone)]
+    pub enum IpcError {
+        NotRunning,
+        Timeout,
+        Io(String),
+        Protocol(String),
+    }
+
+    impl fmt::Display for IpcError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            match self {
+                IpcError::NotRunning => write!(f, "{}", crate::i18n::tr("rwp-player chưa chạy")),
+                IpcError::Timeout => write!(f, "{}", crate::i18n::tr("rwp-player không phản hồi kịp")),
+                IpcError::Io(e) => write!(f, "{}", crate::i18n::trf("Lỗi IPC: {0}", &[e.as_str()])),
+                IpcError::Protocol(e) => write!(f, "{}", crate::i18n::trf("Phản hồi IPC không hợp lệ: {0}", &[e.as_str()])),
+            }
+        }
+    }
+
+    impl std::error::Error for IpcError {}
+
+    pub fn send(cmd: &IpcCommand, timeout: Duration) -> Result<IpcResponse, IpcError> {
+        let sock = crate::paths::socket_path();
+        let mut stream = UnixStream::connect(&sock).map_err(|e| match e.kind() {
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => IpcError::NotRunning,
+            _ => IpcError::Io(e.to_string()),
+        })?;
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+
+        let mut line = serde_json::to_vec(cmd).map_err(|e| IpcError::Protocol(e.to_string()))?;
+        line.push(b'\n');
+        stream.write_all(&line).map_err(|e| IpcError::Io(e.to_string()))?;
+        stream.flush().ok();
+
+        let mut buf = Vec::with_capacity(512);
+        let mut chunk = [0u8; 1024];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.contains(&b'\n') || buf.len() > 256 * 1024 {
+                        break;
+                    }
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    return Err(IpcError::Timeout);
+                }
+                Err(e) => {
+                    if buf.is_empty() {
+                        return Err(IpcError::Io(e.to_string()));
+                    }
+                    break;
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(IpcError::Protocol("phản hồi rỗng".into()));
+        }
+        serde_json::from_str(text).map_err(|e| IpcError::Protocol(e.to_string()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

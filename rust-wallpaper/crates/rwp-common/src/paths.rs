@@ -1,12 +1,35 @@
-//! Đường dẫn dữ liệu: `%LOCALAPPDATA%\RustWallpaper`.
+//! Đường dẫn dữ liệu:
+//! - Windows: `%LOCALAPPDATA%\RustWallpaper`
+//! - Linux / Unix: `$XDG_DATA_HOME/sky-wallpaper` (mặc định `~/.local/share/sky-wallpaper`)
 
 use std::path::PathBuf;
 
+#[cfg(windows)]
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join("RustWallpaper")
+}
+
+#[cfg(not(windows))]
+pub fn data_dir() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(xdg).join("sky-wallpaper");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(home).join(".local").join("share").join("sky-wallpaper");
+    }
+    std::env::temp_dir().join("sky-wallpaper")
+}
+
+/// Đường dẫn Unix Domain Socket dùng cho IPC trên Linux/Unix.
+#[cfg(unix)]
+pub fn socket_path() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir).join("sky-wallpaper.sock");
+    }
+    std::env::temp_dir().join("sky-wallpaper.sock")
 }
 
 /// Thư mục chứa các file `.rwp` đã chuyển đổi.
