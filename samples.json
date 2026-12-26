@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "Awakening Sora Live Wallpaper",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/78295246.mp4",
+      "sha256": "ddbe638b63072285b7db6a2037092c2d60b00f33f0a2d9d2ba0c4a109d418cff",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "Qtrungg1312",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/78295246.jpg"
+    },
+    {
       "name": "silent-swordswoman-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f092a284.mp4",
       "sha256": "961c85621f973498264318fb3c0fa44ec034a77a5580bb79ed4edacfb0589ba5",
