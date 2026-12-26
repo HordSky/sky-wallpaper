@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "silent-swordswoman-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f092a284.mp4",
+      "sha256": "961c85621f973498264318fb3c0fa44ec034a77a5580bb79ed4edacfb0589ba5",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "MCTruongVN",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f092a284.jpg"
+    },
+    {
       "name": "tiktok_7620335556542729489",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/fad07437.mp4",
       "sha256": "76d461f409dc24ecb5bc8f48499d34f92e90a1ca8445b14075c4598744d344b4",
