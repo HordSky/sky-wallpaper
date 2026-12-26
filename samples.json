@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "navia-genshin-3840x2160",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7f1341ce.mp4",
+      "sha256": "61dbbc5454b1027cb89fd7b9319110f8405105bbfa76430922e4b523f5e0d4a2",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "HuyHTN",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7f1341ce.jpg"
+    },
+    {
       "name": "miku-starlight-idol-vocaloid-moewalls-com",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f2b922ed.mp4",
       "sha256": "996a845ed7902f5cf4cfd37d20f39e7f68e3f8b2797a4e7861591f7a9603e6a4",
