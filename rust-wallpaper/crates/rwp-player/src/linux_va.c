@@ -12,7 +12,6 @@
 #include <unistd.h>
 
 #include <va/va.h>
-#include <va/va_dec_h264.h>
 #include <va/va_dec_hevc.h>
 #include <va/va_drm.h>
 #include <va/va_drmcommon.h>
