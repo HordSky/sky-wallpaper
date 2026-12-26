@@ -1,6 +1,6 @@
 [package]
 name = "rwp-dxvatest"
-description = "Bản thử bước 3: giải mã H.264/H.265 bằng GPU (DXVA), tự đối chiếu với ffmpeg, rồi hiện sau icon desktop"
+description = "Hardware H.264/H.265 DXVA decode verification test with ffmpeg reference comparison"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

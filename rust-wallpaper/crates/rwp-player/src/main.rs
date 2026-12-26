@@ -35,9 +35,17 @@ mod view;
 #[cfg(windows)]
 mod watch;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
 fn main() {
-    eprintln!("rwp-player chỉ chạy trên Windows.");
+    linux::run();
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn main() {
+    eprintln!("rwp-player currently supports Windows and Linux.");
 }
 
 #[cfg(windows)]

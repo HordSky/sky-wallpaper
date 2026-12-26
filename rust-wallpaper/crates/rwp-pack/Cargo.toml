@@ -1,6 +1,6 @@
 [package]
 name = "rwp-pack"
-description = "Công cụ dòng lệnh: video -> .rwp v2 (H.264) / v3 (H.265), và kiểm tra tệp .rwp v2/v3"
+description = "CLI tool: convert videos to .rwp v2 (H.264) / v3 (H.265) and inspect/verify .rwp files"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

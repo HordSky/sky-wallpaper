@@ -1,6 +1,6 @@
 [package]
 name = "rwp-compiler"
-description = "Chuyển video (Media Foundation) sang .rwp (khung BC1 căn lề 4 KB)"
+description = "Convert videos (Media Foundation on Windows, FFmpeg CLI on Linux) to .rwp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -167,7 +167,6 @@ fn parse_pack_spec(opts: &[String]) -> Result<PackSpec, String> {
     Ok(spec)
 }
 
-#[cfg(windows)]
 fn pack(i: &str, o: &str, opts: &[String], cancel: &Arc<AtomicBool>, t: Instant) -> String {
     use rwp_compiler::{GpuCodec, VideoEncodeOptions};
     let spec = match parse_pack_spec(opts) {
@@ -224,7 +223,6 @@ fn run(args: &[String]) -> (String, Option<String>) {
         (text, Some(log_for(o)))
     };
     match (args.get(1).map(String::as_str), args.get(2), args.get(3)) {
-        #[cfg(windows)]
         (Some("pack"), Some(i), Some(o)) => (pack(i, o, args.get(4..).unwrap_or(&[]), &cancel, t), Some(log_for(o))),
         (Some("mp4"), Some(i), Some(o)) => {
             verify(report(rwp_compiler::mp4_to_rwp2(i.as_ref(), o.as_ref(), &cancel, |_| {})), o)
@@ -243,7 +241,7 @@ fn run(args: &[String]) -> (String, Option<String>) {
             (info(Path::new(i)).unwrap_or_else(|e| format!("LỖI: {e}")), Some(log_for(i)))
         }
         _ => (
-            "Cách dùng:\n  rwp-pack pack <video vào> <ra.rwp> [720p|1080p|2k|4k|native|WxH] [auto|h264|hevc]   (Windows)\n  rwp-pack mp4 <vao.mp4> <ra.rwp>    (mp4 H.264 -> v2)\n  rwp-pack hevc <vao.mp4> <ra.rwp>   (mp4 H.265 -> v3)\n  rwp-pack info <tep.rwp>\n  rwp-pack annexb <tep.rwp> <ra.h264|ra.hevc>"
+            "Usage:\n  rwp-pack pack <input-video> <output.rwp> [720p|1080p|2k|4k|native|WxH] [auto|h264|hevc]\n  rwp-pack mp4 <in.mp4> <out.rwp>    (H.264 mp4 -> v2)\n  rwp-pack hevc <in.mp4> <out.rwp>   (H.265 mp4 -> v3)\n  rwp-pack info <file.rwp>\n  rwp-pack annexb <file.rwp> <out.h264|out.hevc>"
                 .to_string(),
             None,
         ),

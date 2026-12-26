@@ -1,6 +1,6 @@
 [package]
 name = "rwp-studio"
-description = "Giao diện quản lý Nền Động (egui/eframe) – đóng cửa sổ là thoát hẳn về 0 MB RAM"
+description = "Sky Wallpaper Studio GUI (egui/eframe) — exits cleanly to 0 MB RAM when closed"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

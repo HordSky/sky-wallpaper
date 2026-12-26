@@ -1,4 +1,4 @@
-name: Linux Core Check
+name: Linux Build & Check
 
 on:
   workflow_dispatch:
@@ -8,6 +8,9 @@ on:
       - 'rust-wallpaper/crates/rwp-common/**'
       - 'rust-wallpaper/crates/rwp-h264/**'
       - 'rust-wallpaper/crates/rwp-hevc/**'
+      - 'rust-wallpaper/crates/rwp-compiler/**'
+      - 'rust-wallpaper/crates/rwp-pack/**'
+      - 'rust-wallpaper/crates/rwp-player/**'
       - 'linux/**'
       - '.github/workflows/linux.yml'
   pull_request:
@@ -15,6 +18,9 @@ on:
       - 'rust-wallpaper/crates/rwp-common/**'
       - 'rust-wallpaper/crates/rwp-h264/**'
       - 'rust-wallpaper/crates/rwp-hevc/**'
+      - 'rust-wallpaper/crates/rwp-compiler/**'
+      - 'rust-wallpaper/crates/rwp-pack/**'
+      - 'rust-wallpaper/crates/rwp-player/**'
       - 'linux/**'
       - '.github/workflows/linux.yml'
 
@@ -22,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  test-core:
+  build-linux:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,5 +46,24 @@ jobs:
         with:
           workspaces: rust-wallpaper
 
-      - name: Test cross-platform core crates
-        run: cargo test -p rwp-common -p rwp-h264 -p rwp-hevc
+      - name: Test cross-platform crates
+        run: cargo test -p rwp-common -p rwp-h264 -p rwp-hevc -p rwp-compiler -p rwp-pack
+
+      - name: Build Linux binaries (rwp-pack & rwp-player daemon)
+        run: cargo build --release -p rwp-pack -p rwp-player
+
+      - name: Smoke test Linux CLI binaries
+        run: |
+          ./target/release/rwp-pack
+          ls -lh ./target/release/rwp-pack ./target/release/rwp-player
+
+      - name: Upload Linux preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-wallpaper-linux-preview
+          path: |
+            rust-wallpaper/target/release/rwp-pack
+            rust-wallpaper/target/release/rwp-player
+            linux/install.sh
+            linux/README.md
+          if-no-files-found: error

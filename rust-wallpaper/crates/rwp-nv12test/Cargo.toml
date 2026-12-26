@@ -1,6 +1,6 @@
 [package]
 name = "rwp-nv12test"
-description = "Bản thử bước 2c: hiện mặt NV12 sau icon desktop bằng decode swapchain (chưa giải mã)"
+description = "NV12 decode swapchain desktop presentation prototype"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

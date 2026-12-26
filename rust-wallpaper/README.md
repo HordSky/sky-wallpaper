@@ -23,7 +23,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - **Smoother switcher transitions:** cached GDI text masks (rendered only when selection changes), exact trapezoid scanline clipping per 3D card, dirty-row buffer clearing, stack-allocated slot sorting, center-first thumbnail loading, and avoiding redundant layered window updates.
 - **Global hotkeys & theme customization:** configure next/previous wallpaper hotkeys and customize Studio background and text colors in Settings.
 
-- **Linux foundation (in progress):** XDG data paths, Unix Domain Socket IPC in `rwp-common`, distro-aware H.264/H.265 VA-API setup script (`linux/install.sh`), and Ubuntu CI workflow (`.github/workflows/linux.yml`). See [`linux/README.md`](linux/README.md) for architecture details (`Wayland wlr-layer-shell + VA-API + DMA-BUF`).
+- **Linux support (preview / in progress):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, minimal Linux `rwp-player` daemon (`linux.rs`), distro-aware H.264/H.265 VA-API setup script (`linux/install.sh`), and Ubuntu CI workflow (`.github/workflows/linux.yml`) that tests and uploads Linux preview binaries. See [`linux/README.md`](linux/README.md) for architecture details.
 
 ## What's new in 1.2.2
 
@@ -76,10 +76,10 @@ Notes on that table:
 - A GPU with hardware video decode support (practically any GPU from the last decade qualifies; this is the same decoder Windows itself uses to play video).
 - No specific RAM/CPU minimums beyond what's needed to run Windows itself — the app's own footprint is a few megabytes.
 
-### Linux (in progress)
+### Linux (preview / in progress)
 - `ffmpeg` (only used during one-time conversion, 0 MB background RAM) and `libva` / VA-API GPU drivers.
 - Run [`linux/install.sh`](linux/install.sh) to auto-detect your distro (`apt`, `pacman`, `dnf` with confirmation for RPM Fusion, or `zypper`) and verify H.264 / H.265 hardware decode profiles via `vainfo`.
-- The ultra-light `rwp-player` Linux backend (`Wayland wlr-layer-shell + libva + DMA-BUF`) is planned next; see [`linux/README.md`](linux/README.md).
+- `rwp-pack` (video → `.rwp` v2/v3 converter & verifier) and the minimal `rwp-player` Unix-socket daemon build on Ubuntu CI; the Wayland `wlr-layer-shell + libva + DMA-BUF` GPU presenter is planned next. See [`linux/README.md`](linux/README.md).
 
 ## Installation
 

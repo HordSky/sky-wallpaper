@@ -20,6 +20,8 @@ pub mod source;
 pub mod mf;
 #[cfg(windows)]
 pub mod mf_h264;
+#[cfg(not(windows))]
+pub mod ffmpeg;
 
 pub use convert::{convert_source, part_path, ConvertOptions, ConvertSummary, Progress};
 pub use error::CompileError;
@@ -33,4 +35,9 @@ pub use mf::{convert_video, probe_video};
 pub use mf_h264::{
     convert_video_gpu, convert_video_h264, estimated_bytes_per_sec, optimal_codec_for_size, GpuCodec,
     VideoCompileResult, VideoEncodeOptions,
+};
+#[cfg(not(windows))]
+pub use ffmpeg::{
+    convert_video_gpu, optimal_codec_for_size, probe_ffprobe, GpuCodec, VideoCompileResult,
+    VideoEncodeOptions,
 };

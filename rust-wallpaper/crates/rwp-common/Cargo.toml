@@ -1,6 +1,6 @@
 [package]
 name = "rwp-common"
-description = "Định dạng .rwp, cài đặt và giao thức IPC dùng chung"
+description = "Shared .rwp format, settings, hotkeys, i18n, and IPC protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

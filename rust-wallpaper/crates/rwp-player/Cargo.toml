@@ -1,6 +1,6 @@
 [package]
 name = "rwp-player"
-description = "Daemon phát hình nền .rwp siêu nhẹ (Win32 + D3D11 + DirectComposition)"
+description = "Ultra-lightweight .rwp live wallpaper daemon (Win32 + D3D11/DXVA + DirectComposition; Linux Unix-socket daemon)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
