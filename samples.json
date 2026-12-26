@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "miku-starlight-idol-vocaloid-moewalls-com",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f2b922ed.mp4",
+      "sha256": "996a845ed7902f5cf4cfd37d20f39e7f68e3f8b2797a4e7861591f7a9603e6a4",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "HuyHTN",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f2b922ed.jpg"
+    },
+    {
       "name": "TrLinhdz",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/41e370cd.mp4",
       "sha256": "e922f8432ad84fd8c2f71c383ce3c110de087f6e225b539581fc5e56a2ad201b",
