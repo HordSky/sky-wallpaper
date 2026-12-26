@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "hatsune-miku-s-room-moewalls-com",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7d341cb2.mp4",
+      "sha256": "2525c2e7854b278d4c49eb4de830b46a544125ec3c22164b3ce79e77ac62cd8c",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "HuyHTN",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7d341cb2.jpg"
+    },
+    {
       "name": "navia-genshin-3840x2160",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7f1341ce.mp4",
       "sha256": "61dbbc5454b1027cb89fd7b9319110f8405105bbfa76430922e4b523f5e0d4a2",
