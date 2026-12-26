@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "Frieren Dark Live Wallpaper 4K HD - Fantasy Anime Background",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/88f86291.mp4",
+      "sha256": "fd007d2883569dd7a7371cfdaec9591c8752e7923823d0c6d13a5331613bca8c",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "thuctrinh358-dot",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/88f86291.jpg"
+    },
+    {
       "name": "video",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/00ec16b9.mp4",
       "sha256": "73cbb632e2321be590f02ebd69e997c85a05f440ed1b0338bcfdddd431813fae",
