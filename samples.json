@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "TrLinhdz",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7728d96d.mp4",
+      "sha256": "20c2f790e860f52b6c22775cb0d4ed6d3f2c8cf488d46c185ca67289e059060f",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "linh4747",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7728d96d.jpg"
+    },
+    {
       "name": "reze-under-the-cherry-blossoms-3840x2160",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/07b822e9.mp4",
       "sha256": "6fdf9dfbcd1cd7cdb3b4e76f5f9264fc557912d404be92e504f357dd41b2acff",
