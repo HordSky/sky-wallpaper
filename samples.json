@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "jinhsi-dragon-form-3840x2160",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/528950e9.mp4",
+      "sha256": "f0c9dc5e56c3b886f3313c8a0a95e9eee360043ed5381cafba6dba603ddb8548",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "duongthientruong16042011-ai",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/528950e9.jpg"
+    },
+    {
       "name": "hatsune-miku-s-room-moewalls-com",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/7d341cb2.mp4",
       "sha256": "2525c2e7854b278d4c49eb4de830b46a544125ec3c22164b3ce79e77ac62cd8c",
