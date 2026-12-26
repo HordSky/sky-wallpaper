@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "morning-breeze-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/4642f93c.mp4",
+      "sha256": "c6ecae985555c983b1a1ba8cbbdb9d53a6e48057a4eb052e88b021bbd8050471",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "MCTruongVN",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/4642f93c.jpg"
+    },
+    {
       "name": "Awakening Sora Live Wallpaper",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/78295246.mp4",
       "sha256": "ddbe638b63072285b7db6a2037092c2d60b00f33f0a2d9d2ba0c4a109d418cff",
