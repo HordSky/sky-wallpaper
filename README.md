@@ -4,7 +4,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 
 ## Table of contents
 
-- [What's new in 1.2.2](#whats-new-in-122)
+- [What's new in 1.2.3](#whats-new-in-123)
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
 - [System requirements](#system-requirements)
@@ -16,6 +16,12 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [FAQ](#faq)
 - [Status / roadmap](#status--roadmap)
 - [License](#license)
+
+## What's new in 1.2.3
+
+- **3D quick-switcher overlay (`rwp-switcher`):** press global hotkeys (`Ctrl+Alt+Right` / `Ctrl+Alt+Left` by default) to browse and switch wallpapers in a smooth 3D carousel without opening Studio.
+- **Smoother switcher transitions:** cached GDI text masks (rendered only when selection changes), exact trapezoid scanline clipping per 3D card, dirty-row buffer clearing, stack-allocated slot sorting, center-first thumbnail loading, and avoiding redundant layered window updates.
+- **Global hotkeys & theme customization:** configure next/previous wallpaper hotkeys and customize Studio background and text colors in Settings.
 
 ## What's new in 1.2.2
 
@@ -69,7 +75,7 @@ Notes on that table:
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.2-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.3-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
@@ -120,7 +126,7 @@ The fallback has not yet been confirmed on the affected hardware. `%LOCALAPPDATA
 
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.2.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.3.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -129,15 +135,15 @@ Requirements:
 Build steps (PowerShell, from the repository root):
 
 ```powershell
-cargo build --release -p rwp-studio -p rwp-player
+cargo build --release -p rwp-studio -p rwp-player -p rwp-switcher
 ```
 
-This produces `rwp-studio.exe` and `rwp-player.exe` under `target\release\`. To also produce the installer:
+This produces `rwp-studio.exe`, `rwp-player.exe`, and `rwp-switcher.exe` under `target\release\`. To also produce the installer:
 
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.2-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.3-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
@@ -159,6 +165,8 @@ See [How the low memory usage works](#how-the-low-memory-usage-works) above — 
 Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
+
+**Shipped in 1.2.3:** 3D quick-switcher overlay (`rwp-switcher`) with global hotkeys (`Ctrl+Alt+Right` / `Ctrl+Alt+Left` by default); smoother carousel rendering (cached text masks, scanline trapezoid clipping, dirty-row clearing, center-first thumbnail loading); customizable Studio background and text colors.
 
 **Shipped in 1.2.2:** 120 FPS and 240 FPS options for conversion and playback; automatic Windows Efficiency mode (EcoQoS) when idle, paused, or at ≤ 60 FPS (disabled at 120 / 240 FPS); 32 KB read buffer, chunked index loading, stack-only window class check, `HeapCompact` trimming after the first loop and whenever private working set is ≥ 5 MB; updated exe version metadata.
 

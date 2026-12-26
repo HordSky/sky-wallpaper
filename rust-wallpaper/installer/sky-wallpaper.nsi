@@ -1,4 +1,4 @@
-﻿; Trình cài đặt Sky Wallpaper 1.2.2 (cài theo người dùng, không cần quyền admin).
+﻿; Trình cài đặt Sky Wallpaper 1.2.3 (cài theo người dùng, không cần quyền admin).
 ; Dựng: makensis -DBIN=<thư mục chứa rwp-*.exe> -DICON=<sky.ico> -DOUT=<tệp setup.exe> sky-wallpaper.nsi
 Unicode true
 SetCompressor /SOLID lzma
@@ -6,7 +6,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !define APP "Sky Wallpaper"
-!define VER "1.2.2"
+!define VER "1.2.3"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SkyWallpaper"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define RUNVAL "RustWallpaperPlayer"   ; trùng RUN_VALUE trong rwp-studio/src/sys.rs
@@ -16,7 +16,7 @@ OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\Sky Wallpaper"
 InstallDirRegKey HKCU "Software\SkyWallpaper" "InstallDir"
 
-VIProductVersion "1.2.2.0"
+VIProductVersion "1.2.3.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileVersion" "${VER}"
 VIAddVersionKey "ProductVersion" "${VER}"
@@ -165,10 +165,12 @@ FunctionEnd
 Section "${APP}" SecMain
   SectionIn RO
   nsExec::Exec 'taskkill /F /IM rwp-studio.exe'
+  nsExec::Exec 'taskkill /F /IM rwp-switcher.exe'
   nsExec::Exec 'taskkill /F /IM rwp-player.exe'
   Sleep 400
   SetOutPath "$INSTDIR"
   File "${BIN}\\rwp-studio.exe"
+  File "${BIN}\\rwp-switcher.exe"
   File "${BIN}\\rwp-player.exe"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\rwp-studio.exe"
@@ -195,10 +197,12 @@ SectionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM rwp-studio.exe'
+  nsExec::Exec 'taskkill /F /IM rwp-switcher.exe'
   nsExec::Exec 'taskkill /F /IM rwp-player.exe'
   Sleep 400
   DeleteRegValue HKCU "${RUNKEY}" "${RUNVAL}"
   Delete "$INSTDIR\rwp-studio.exe"
+  Delete "$INSTDIR\rwp-switcher.exe"
   Delete "$INSTDIR\rwp-player.exe"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

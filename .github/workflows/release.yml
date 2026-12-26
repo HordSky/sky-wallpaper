@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: choco install nsis -y --no-progress
 
-      - name: Build rwp-studio and rwp-player
+      - name: Build rwp-studio, rwp-player and rwp-switcher
         shell: pwsh
         env:
           SKY_GH_CLIENT_ID: ${{ secrets.SKY_GH_CLIENT_ID }}
@@ -42,7 +42,7 @@ jobs:
           if (-not $env:SKY_GH_CLIENT_ID) {
             Write-Warning "SKY_GH_CLIENT_ID secret is not set; GitHub sign-in will be disabled in this build."
           }
-          cargo build --release -p rwp-studio -p rwp-player
+          cargo build --release -p rwp-studio -p rwp-player -p rwp-switcher
 
       - name: Package installer with NSIS
         shell: pwsh
@@ -62,5 +62,6 @@ jobs:
           path: |
             rust-wallpaper/target/release/rwp-studio.exe
             rust-wallpaper/target/release/rwp-player.exe
+            rust-wallpaper/target/release/rwp-switcher.exe
             rust-wallpaper/SkyWallpaper-*-setup.exe
           if-no-files-found: error

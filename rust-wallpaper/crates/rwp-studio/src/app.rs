@@ -95,6 +95,8 @@ pub struct StudioApp {
     downloading: bool,
     thumbs: std::collections::HashMap<String, egui::TextureHandle>,
     default_bg: Option<egui::TextureHandle>,
+    /// Đang ghi phím tắt cho dòng nào: Some(0) = kế tiếp, Some(1) = trước đó.
+    recording_hotkey: Option<u8>,
     /// Ba ô cam kết khi cửa sổ điều khoản đang mở.
     terms: Option<[bool; 3]>,
     submitting: bool,
@@ -242,7 +244,7 @@ fn paint_avatar(ui: &egui::Ui, r: egui::Rect, texture: Option<&egui::TextureHand
 
 /// Nạp phông Windows. Segoe UI phủ Latin/Việt/Cyrillic/Hy Lạp/Ả Rập; chữ Hán, Nhật, Hàn và
 /// Devanagari cần phông riêng nên chỉ nạp khi đúng ngôn ngữ đó đang dùng (đỡ tốn RAM).
-fn setup_fonts(ctx: &egui::Context, lang: Lang) {
+pub(crate) fn setup_fonts(ctx: &egui::Context, lang: Lang) {
     let mut fonts = egui::FontDefinitions::default();
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
     let mut wanted: Vec<(&str, Vec<&str>)> =
@@ -272,6 +274,75 @@ fn setup_fonts(ctx: &egui::Context, lang: Lang) {
     script.extend(fonts.families.get(&egui::FontFamily::Proportional).into_iter().flatten().cloned());
     fonts.families.insert(egui::FontFamily::Name("script".into()), script);
     ctx.set_fonts(fonts);
+}
+
+/// Tên phím trong chuỗi phím tắt (khớp với `rwp_common::hotkey::key_code`).
+fn hotkey_key_name(k: egui::Key) -> Option<&'static str> {
+    use egui::Key as K;
+    Some(match k {
+        K::ArrowLeft => "Left",
+        K::ArrowRight => "Right",
+        K::ArrowUp => "Up",
+        K::ArrowDown => "Down",
+        K::Space => "Space",
+        K::Enter => "Enter",
+        K::Tab => "Tab",
+        K::Home => "Home",
+        K::End => "End",
+        K::PageUp => "PageUp",
+        K::PageDown => "PageDown",
+        K::Insert => "Insert",
+        K::Delete => "Delete",
+        K::F1 => "F1",
+        K::F2 => "F2",
+        K::F3 => "F3",
+        K::F4 => "F4",
+        K::F5 => "F5",
+        K::F6 => "F6",
+        K::F7 => "F7",
+        K::F8 => "F8",
+        K::F9 => "F9",
+        K::F10 => "F10",
+        K::F11 => "F11",
+        K::F12 => "F12",
+        K::A => "A",
+        K::B => "B",
+        K::C => "C",
+        K::D => "D",
+        K::E => "E",
+        K::F => "F",
+        K::G => "G",
+        K::H => "H",
+        K::I => "I",
+        K::J => "J",
+        K::K => "K",
+        K::L => "L",
+        K::M => "M",
+        K::N => "N",
+        K::O => "O",
+        K::P => "P",
+        K::Q => "Q",
+        K::R => "R",
+        K::S => "S",
+        K::T => "T",
+        K::U => "U",
+        K::V => "V",
+        K::W => "W",
+        K::X => "X",
+        K::Y => "Y",
+        K::Z => "Z",
+        K::Num0 => "0",
+        K::Num1 => "1",
+        K::Num2 => "2",
+        K::Num3 => "3",
+        K::Num4 => "4",
+        K::Num5 => "5",
+        K::Num6 => "6",
+        K::Num7 => "7",
+        K::Num8 => "8",
+        K::Num9 => "9",
+        _ => return None,
+    })
 }
 
 impl StudioApp {
@@ -358,6 +429,7 @@ impl StudioApp {
             downloading: false,
             thumbs: Default::default(),
             default_bg: None,
+            recording_hotkey: None,
             terms: None,
             submitting: false,
             submit_draft: None,
@@ -551,6 +623,8 @@ impl StudioApp {
     /// Lưu settings.json + ghi/xóa khóa Run + báo cho daemon.
     fn commit_settings(&mut self, autostart_changed: bool, ctx: &egui::Context) {
         self.settings = self.settings.clone().normalized();
+        // Hình nền có thể vừa được đổi bằng phím tắt (rwp-player ghi file): dùng bản trên đĩa.
+        self.settings.current_wallpaper = AppSettings::load().current_wallpaper;
         if let Err(e) = self.settings.save() {
             self.set_notice(trf("Không lưu được cài đặt: {0}", &[e.to_string()]), true);
         }
@@ -1243,8 +1317,10 @@ impl StudioApp {
 
     fn paint_backdrop(&mut self, ui: &egui::Ui) {
         let rect = ui.max_rect();
-        let bg = Color32::from_rgba_unmultiplied(13, 15, 22, 175);
-        ui.painter().rect_filled(rect, 0.0, bg);
+        // Màu mặc định giữ nguyên độ trong của acrylic; màu tự chọn thì gần đặc để thấy đúng màu.
+        let [r, g, b] = self.settings.bg_color;
+        let alpha = if self.settings.bg_color == rwp_common::settings::DEFAULT_BG_COLOR { 175 } else { 240 };
+        ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(r, g, b, alpha));
         if !matches!(self.tab, Tab::Library) {
             return;
         }
@@ -1568,6 +1644,75 @@ impl StudioApp {
         }
     }
 
+    fn set_hotkey(&mut self, which: u8, combo: String) {
+        if which == 0 {
+            self.settings.hotkey_next = combo;
+        } else {
+            self.settings.hotkey_prev = combo;
+        }
+    }
+
+    /// Một dòng gán phím tắt: nút hiện tổ hợp đang dùng; bấm rồi nhấn tổ hợp mới để ghi.
+    fn ui_hotkey_row(&mut self, ui: &mut egui::Ui, label: String, which: u8) {
+        let current = if which == 0 { self.settings.hotkey_next.clone() } else { self.settings.hotkey_prev.clone() };
+        let recording = self.recording_hotkey == Some(which);
+        let mut clear = false;
+        let mut toggle = false;
+        ui.horizontal(|ui| {
+            ui.label(label);
+            let text = if recording {
+                tr("Nhấn tổ hợp phím…")
+            } else if current.is_empty() {
+                tr("Chưa đặt")
+            } else {
+                current.clone()
+            };
+            if ui.button(RichText::new(text).monospace()).clicked() {
+                toggle = true;
+            }
+            if !current.is_empty() && ui.small_button(tr("Xóa")).clicked() {
+                clear = true;
+            }
+        });
+        if toggle {
+            self.recording_hotkey = if recording { None } else { Some(which) };
+        }
+        if clear {
+            self.set_hotkey(which, String::new());
+        }
+        if self.recording_hotkey == Some(which) {
+            let captured = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+            });
+            if let Some((key, m)) = captured {
+                if key == egui::Key::Escape {
+                    self.recording_hotkey = None;
+                } else if let Some(name) = hotkey_key_name(key) {
+                    // Phím thường phải kèm Ctrl/Alt/Shift để không chiếm phím toàn hệ thống; F1–F12 đứng một mình được.
+                    let is_fn = name.len() > 1 && name.starts_with('F') && name[1..].chars().all(|c| c.is_ascii_digit());
+                    if m.ctrl || m.alt || m.shift || is_fn {
+                        let mut parts: Vec<&str> = Vec::new();
+                        if m.ctrl {
+                            parts.push("Ctrl");
+                        }
+                        if m.alt {
+                            parts.push("Alt");
+                        }
+                        if m.shift {
+                            parts.push("Shift");
+                        }
+                        parts.push(name);
+                        self.set_hotkey(which, parts.join("+"));
+                        self.recording_hotkey = None;
+                    }
+                }
+            }
+        }
+    }
+
     fn ui_settings(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let before = self.settings.clone();
@@ -1616,6 +1761,32 @@ impl StudioApp {
             if self.picking_lock {
                 ui.label(RichText::new(tr("Đang mở hộp chọn ảnh…")).small().color(MUTED));
             }
+        });
+
+        section(ui, |ui| {
+            ui.label(RichText::new(tr("Giao diện")).strong().size(16.0));
+            ui.horizontal(|ui| {
+                ui.color_edit_button_srgb(&mut self.settings.bg_color);
+                ui.label(tr("Màu nền"));
+                ui.add_space(12.0);
+                ui.color_edit_button_srgb(&mut self.settings.text_color);
+                ui.label(tr("Màu chữ"));
+                ui.add_space(12.0);
+                if ui.button(tr("Màu mặc định")).clicked() {
+                    self.settings.bg_color = rwp_common::settings::DEFAULT_BG_COLOR;
+                    self.settings.text_color = rwp_common::settings::DEFAULT_TEXT_COLOR;
+                }
+            });
+        });
+        section(ui, |ui| {
+            ui.label(RichText::new(tr("Phím tắt đổi hình nền")).strong().size(16.0));
+            ui.label(
+                RichText::new(tr("Đổi hình nền ngay cả khi không mở Studio. Bấm nút rồi nhấn tổ hợp phím mới; Esc để hủy."))
+                    .small()
+                    .color(MUTED),
+            );
+            self.ui_hotkey_row(ui, tr("Hình nền kế tiếp"), 0);
+            self.ui_hotkey_row(ui, tr("Hình nền trước đó"), 1);
         });
 
         if self.settings != before {
@@ -1681,6 +1852,10 @@ impl eframe::App for StudioApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.settings.text_color != rwp_common::settings::DEFAULT_TEXT_COLOR {
+            let [r, g, b] = self.settings.text_color;
+            ui.visuals_mut().override_text_color = Some(Color32::from_rgb(r, g, b));
+        }
         self.paint_backdrop(ui);
         resize_edges(ui);
         let ctx = ui.ctx().clone();

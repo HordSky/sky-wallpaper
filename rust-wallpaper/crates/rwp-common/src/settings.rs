@@ -76,7 +76,17 @@ pub struct AppSettings {
     pub check_updates: bool,
     /// Phát cùng một hình nền đồng bộ trên tất cả các màn hình.
     pub sync_all_monitors: bool,
+    /// Phím tắt chuyển sang hình nền kế tiếp trong thư viện (không cần mở Studio). Rỗng = tắt.
+    pub hotkey_next: String,
+    /// Phím tắt quay lại hình nền trước đó trong thư viện. Rỗng = tắt.
+    pub hotkey_prev: String,
+    /// Màu nền và màu chữ của Studio.
+    pub bg_color: [u8; 3],
+    pub text_color: [u8; 3],
 }
+
+pub const DEFAULT_BG_COLOR: [u8; 3] = [13, 15, 22];
+pub const DEFAULT_TEXT_COLOR: [u8; 3] = [225, 225, 230];
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -95,6 +105,10 @@ impl Default for AppSettings {
             language: String::new(),
             check_updates: true,
             sync_all_monitors: false,
+            hotkey_next: "Ctrl+Alt+Right".to_string(),
+            hotkey_prev: "Ctrl+Alt+Left".to_string(),
+            bg_color: DEFAULT_BG_COLOR,
+            text_color: DEFAULT_TEXT_COLOR,
         }
     }
 }

@@ -28,6 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const WM_APP_IPC: u32 = WM_APP + 1;
 pub const WM_TRAY: u32 = WM_APP + 2;
+/// Id của hai phím tắt đổi hình nền (đăng ký với cửa sổ chính).
+const HK_NEXT: i32 = 0x5257;
+const HK_PREV: i32 = 0x5258;
 
 pub static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
@@ -37,6 +40,8 @@ pub enum Event {
     TrayMenu(POINT),
     TaskbarCreated,
     DisplayChanged,
+    /// Đã bấm một phím tắt đổi hình nền (id `HK_NEXT` hoặc `HK_PREV`).
+    Hotkey(i32),
 }
 
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
@@ -65,6 +70,10 @@ pub unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
         }
         WM_DISPLAYCHANGE => {
             push_event(Event::DisplayChanged);
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            push_event(Event::Hotkey(wparam.0 as i32));
             LRESULT(0)
         }
         WM_APP_IPC => LRESULT(0),
@@ -274,6 +283,7 @@ impl App {
 
     /// Nạp hình nền đã lưu trong settings.json (khi khởi động).
     pub fn startup_load(&mut self) {
+        self.register_hotkeys();
         if let Some(p) = self.settings.current_wallpaper.clone() {
             if let Err(e) = self.load_wallpaper(Path::new(&p)) {
                 log(&format!("Không nạp được hình nền đã lưu: {e}"));
@@ -730,6 +740,18 @@ impl App {
                         self.retry_at = 0;
                         self.sync_state();
                     }
+                    Event::Hotkey(id) => {
+                        let dir = match id {
+                            HK_NEXT => 1,
+                            HK_PREV => -1,
+                            _ => 0,
+                        };
+                        if dir != 0 {
+                            if !open_switcher(dir) {
+                                self.cycle_wallpaper(dir);
+                            }
+                        }
+                    }
                     Event::DisplayChanged => {
                         log("Độ phân giải/màn hình thay đổi: khởi tạo lại bề mặt");
                         if self.has_surface() {
@@ -766,6 +788,52 @@ impl App {
             }
         }
         self.state = PlayerState::Idle;
+    }
+
+    /// Đăng ký (lại) hai phím tắt theo settings. Phím sai cú pháp bị bỏ qua;
+    /// phím đã bị ứng dụng khác chiếm thì chỉ ghi log, không làm daemon lỗi.
+    fn register_hotkeys(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey};
+        let hwnd = Some(self.main_hwnd);
+        let bindings = [(HK_NEXT, self.settings.hotkey_next.clone()), (HK_PREV, self.settings.hotkey_prev.clone())];
+        unsafe {
+            for (id, combo) in &bindings {
+                let _ = UnregisterHotKey(hwnd, *id);
+                let Some((mods, vk)) = rwp_common::hotkey::parse(combo) else { continue };
+                let mods = HOT_KEY_MODIFIERS(mods | rwp_common::hotkey::MOD_NOREPEAT);
+                if let Err(e) = RegisterHotKey(hwnd, *id, mods, vk) {
+                    log(&format!("Không đăng ký được phím tắt \"{combo}\" (có thể đã bị ứng dụng khác dùng): {e}"));
+                }
+            }
+        }
+    }
+
+    /// Chuyển sang hình nền kế tiếp (`dir` = 1) hoặc trước đó (`dir` = -1) trong thư viện.
+    /// Chạy ngay trong daemon nên dùng được cả khi Studio đã đóng.
+    fn cycle_wallpaper(&mut self, dir: i32) {
+        let list = rwp_common::paths::list_rwp_files();
+        if list.is_empty() {
+            log("Phím tắt đổi nền: thư viện đang trống");
+            return;
+        }
+        let n = list.len() as i32;
+        let cur = self.wallpaper.as_ref().and_then(|w| list.iter().position(|p| p == w)).map(|i| i as i32);
+        let idx = (match cur {
+            Some(i) => (i + dir).rem_euclid(n),
+            None if dir > 0 => 0,
+            None => n - 1,
+        }) as usize;
+        let path = list[idx].clone();
+        match self.load_wallpaper(&path) {
+            Ok(()) => {
+                // Ghi lại để lần khởi động sau vẫn giữ hình nền vừa chọn.
+                self.settings.current_wallpaper = Some(path.to_string_lossy().into_owned());
+                if let Err(e) = self.settings.save() {
+                    log(&format!("Không lưu được hình nền hiện tại: {e}"));
+                }
+            }
+            Err(e) => log(&format!("Phím tắt đổi nền: không nạp được {}: {e}", path.display())),
+        }
     }
 
     fn load_wallpaper(&mut self, path: &Path) -> Result<(), String> {
@@ -839,6 +907,7 @@ impl App {
                 let next = settings.normalized();
                 let sync_changed = self.settings.sync_all_monitors != next.sync_all_monitors;
                 self.settings = next;
+                self.register_hotkeys();
                 if sync_changed && self.has_surface() {
                     log(&format!(
                         "Chế độ đồng bộ màn hình đổi thành {}; khởi tạo lại bề mặt",
@@ -884,6 +953,30 @@ impl App {
 
 fn ipc_pop() -> Option<(IpcCommand, crate::ipc_server::Reply)> {
     crate::ipc_server::QUEUE.lock().ok().and_then(|mut q| q.pop_front())
+}
+
+/// Mở overlay 3D (tiến trình Studio riêng). `false` = không mở được, dùng cách đổi thẳng.
+fn open_switcher(dir: i32) -> bool {
+    static CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
+    let Ok(mut child) = CHILD.lock() else { return false };
+    if child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
+        return true; // overlay đang mở
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let studio = exe.with_file_name("rwp-switcher.exe");
+    match std::process::Command::new(&studio).arg(dir.to_string()).spawn() {
+        Ok(c) => {
+            unsafe {
+                let _ = AllowSetForegroundWindow(c.id());
+            }
+            *child = Some(c);
+            true
+        }
+        Err(e) => {
+            log(&format!("Không mở được overlay đổi nền: {e}"));
+            false
+        }
+    }
 }
 
 pub fn launch_studio() {

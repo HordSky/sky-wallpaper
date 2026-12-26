@@ -2,6 +2,7 @@
 //! (`settings.json`) và giao thức Named Pipe giữa `rwp-studio` và `rwp-player`.
 
 pub mod format;
+pub mod hotkey;
 pub mod i18n;
 pub mod ipc;
 pub mod paths;
