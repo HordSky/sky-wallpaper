@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "tomioka-giyu-frozen-silence-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/38962111.mp4",
+      "sha256": "7736e3f8ee0a163d49a138cd4358756cfc7b486321b816a08513d458c9f7ab92",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "duongpmtri-cell",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/38962111.jpg"
+    },
+    {
       "name": "red warbler sakura dragon samurai",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/edaab875.mp4",
       "sha256": "506e56da8405d07d15095a02a2e6bf8dc4a12c37e209c9d557dfb32dc570803e",
