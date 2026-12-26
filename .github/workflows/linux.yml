@@ -11,6 +11,7 @@ on:
       - 'rust-wallpaper/crates/rwp-compiler/**'
       - 'rust-wallpaper/crates/rwp-pack/**'
       - 'rust-wallpaper/crates/rwp-player/**'
+      - 'rust-wallpaper/crates/rwp-studio/**'
       - 'linux/**'
       - '.github/workflows/linux.yml'
   pull_request:
@@ -21,6 +22,7 @@ on:
       - 'rust-wallpaper/crates/rwp-compiler/**'
       - 'rust-wallpaper/crates/rwp-pack/**'
       - 'rust-wallpaper/crates/rwp-player/**'
+      - 'rust-wallpaper/crates/rwp-studio/**'
       - 'linux/**'
       - '.github/workflows/linux.yml'
 
@@ -38,6 +40,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev \
+            libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev \
+            libxi-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
@@ -49,21 +59,25 @@ jobs:
       - name: Test cross-platform crates
         run: cargo test -p rwp-common -p rwp-h264 -p rwp-hevc -p rwp-compiler -p rwp-pack
 
-      - name: Build Linux binaries (rwp-pack & rwp-player daemon)
-        run: cargo build --release -p rwp-pack -p rwp-player
+      - name: Build Linux binaries (rwp-studio, rwp-player daemon, rwp-pack)
+        env:
+          SKY_GH_CLIENT_ID: ${{ secrets.SKY_GH_CLIENT_ID }}
+        run: cargo build --release -p rwp-studio -p rwp-player -p rwp-pack
 
       - name: Smoke test Linux CLI binaries
         run: |
           ./target/release/rwp-pack
-          ls -lh ./target/release/rwp-pack ./target/release/rwp-player
+          ls -lh ./target/release/rwp-studio ./target/release/rwp-player ./target/release/rwp-pack
 
-      - name: Upload Linux preview artifact
+      - name: Upload Linux CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sky-wallpaper-linux-preview
+          name: sky-wallpaper-linux-x86_64
           path: |
-            rust-wallpaper/target/release/rwp-pack
+            rust-wallpaper/target/release/rwp-studio
             rust-wallpaper/target/release/rwp-player
+            rust-wallpaper/target/release/rwp-pack
             linux/install.sh
+            linux/sky-wallpaper.desktop
             linux/README.md
           if-no-files-found: error

@@ -348,6 +348,7 @@ fn hotkey_key_name(k: egui::Key) -> Option<&'static str> {
 impl StudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         #[cfg(windows)]
+        #[cfg(windows)]
         let _ = window_vibrancy::apply_acrylic(cc, Some((14, 16, 24, 120)));
         let lang = i18n::resolve(&AppSettings::load().language);
         i18n::set(lang);

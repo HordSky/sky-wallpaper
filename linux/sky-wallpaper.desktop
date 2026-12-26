@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sky Wallpaper
+Comment=Lightweight live video wallpaper engine
+Exec=rwp-studio
+Icon=sky-wallpaper
+Terminal=false
+Categories=Utility;AudioVideo;
+StartupNotify=true

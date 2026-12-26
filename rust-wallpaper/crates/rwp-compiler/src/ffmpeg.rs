@@ -76,6 +76,36 @@ pub fn optimal_codec_for_size(w: u32, h: u32) -> GpuCodec {
     }
 }
 
+#[cfg(not(windows))]
+pub fn estimated_bytes_per_sec(w: u32, h: u32, codec: GpuCodec) -> u64 {
+    let px = u64::from(w) * u64::from(h);
+    let bps: u64 = match codec {
+        GpuCodec::H264 => {
+            if px <= 1280 * 720 {
+                10_000_000
+            } else if px <= 1920 * 1088 {
+                20_000_000
+            } else if px <= 2560 * 1440 {
+                28_000_000
+            } else {
+                42_000_000
+            }
+        }
+        GpuCodec::Hevc => {
+            if px <= 1280 * 720 {
+                6_000_000
+            } else if px <= 1920 * 1088 {
+                12_000_000
+            } else if px <= 2560 * 1440 {
+                18_000_000
+            } else {
+                26_000_000
+            }
+        }
+    };
+    bps / 8
+}
+
 struct TempFile(PathBuf);
 impl Drop for TempFile {
     fn drop(&mut self) {

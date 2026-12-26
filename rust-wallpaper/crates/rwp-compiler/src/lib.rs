@@ -38,6 +38,6 @@ pub use mf_h264::{
 };
 #[cfg(not(windows))]
 pub use ffmpeg::{
-    convert_video_gpu, optimal_codec_for_size, probe_ffprobe, GpuCodec, VideoCompileResult,
-    VideoEncodeOptions,
+    convert_video_gpu, estimated_bytes_per_sec, optimal_codec_for_size, probe_ffprobe, GpuCodec,
+    VideoCompileResult, VideoEncodeOptions,
 };

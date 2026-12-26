@@ -1,22 +1,14 @@
-//! rwp-studio: giao diện quản lý Nền Động. GUI subsystem (không có cửa sổ console).
-//! Đóng cửa sổ (nút X) = thoát hẳn tiến trình (0 MB RAM); rwp-player vẫn chạy nền.
-#![windows_subsystem = "windows"]
+//! rwp-studio: Sky Wallpaper Studio GUI (egui/eframe).
+//! Closing the window exits the Studio process completely (0 MB RAM); rwp-player stays in background.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(windows)]
 mod app;
-#[cfg(windows)]
+#[cfg_attr(not(windows), path = "online_linux.rs")]
 mod online;
-#[cfg(windows)]
+#[cfg_attr(not(windows), path = "sys_linux.rs")]
 mod sys;
-#[cfg(windows)]
 mod worker;
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("rwp-studio chỉ chạy trên Windows.");
-}
-
-#[cfg(windows)]
 fn main() {
     if !sys::acquire_single_instance() {
         return;
@@ -36,11 +28,9 @@ fn main() {
         options,
         Box::new(|cc| Ok(Box::new(app::StudioApp::new(cc)))),
     ) {
-        // GUI subsystem không có console: ghi lỗi (vd. thiếu OpenGL) ra tệp để còn biết đường sửa.
         let dir = rwp_common::paths::data_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("studio-error.log"), format!("Không mở được giao diện: {e}\n"));
+        let _ = std::fs::write(dir.join("studio-error.log"), format!("Failed to open Studio UI: {e}\n"));
     }
-    // Thoát cứng: không để luồng nền nào giữ tiến trình lại.
     std::process::exit(0);
 }
