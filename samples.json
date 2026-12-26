@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "reze-under-the-cherry-blossoms-3840x2160",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/07b822e9.mp4",
+      "sha256": "6fdf9dfbcd1cd7cdb3b4e76f5f9264fc557912d404be92e504f357dd41b2acff",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "linh4747",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/07b822e9.jpg"
+    },
+    {
       "name": "Frieren Dark Live Wallpaper 4K HD - Fantasy Anime Background",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/88f86291.mp4",
       "sha256": "fd007d2883569dd7a7371cfdaec9591c8752e7923823d0c6d13a5331613bca8c",
