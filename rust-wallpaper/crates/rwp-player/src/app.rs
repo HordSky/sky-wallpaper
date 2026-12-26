@@ -353,10 +353,7 @@ impl App {
                     log(&format!("Trạng thái: {other:?} (đã nhả GPU + file handle)"));
                 } else {
                     // HardPause / ManualPause: giữ nguyên khung hình hiện tại trên desktop,
-                    // dừng vòng vẽ để CPU về ~0%, đồng thời trả lại bộ đệm khung tạm.
-                    if let Some(v) = self.video.as_mut() {
-                        v.release_frame_buf();
-                    }
+                    // dừng vòng vẽ để CPU về ~0% và tiếp tục ngay khi hết tạm dừng.
                     log(&format!("Trạng thái: {other:?} (giữ khung hình hiện tại)"));
                 }
                 self.state = other;

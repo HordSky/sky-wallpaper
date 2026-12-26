@@ -24,7 +24,6 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - **Lower, steadier memory usage:**
   - Reduced the sequential read buffer from 512 KB to 32 KB (while keeping a 512 KB write buffer for fast conversion).
   - Streamed frame index validation in 4 KB chunks instead of allocating the full raw index buffer.
-  - Allocated the per-frame decode buffer lazily and released it when paused.
   - Eliminated per-window `String` allocations when checking fullscreen/maximized windows.
   - Added `HeapCompact` to `trim_memory()`, triggered once immediately after the first loop completes and then only when private working set is ≥ 5 MB (checked every 10 seconds).
 - **Version metadata:** updated `FileVersion` / `ProductVersion` in `rwp-player.exe` and `rwp-studio.exe` to match the release version.
@@ -96,7 +95,7 @@ The architecture that gets Sky Wallpaper's memory down to single-digit megabytes
 2. **The player is a dedicated, minimal process.** `rwp-player` does nothing except read the converted video, decode it with the GPU through Direct3D 11 / DXVA, and present the decoded frames (see [Display paths and fallback](#display-paths-and-fallback)) — no browser engine, no scripting runtime, no general-purpose UI toolkit loaded into that process.
 3. **The Studio UI is a separate process.** The window you interact with to manage your library and settings is a different process from the one actually rendering your wallpaper. You can close the Studio window to get it out of your way, and the wallpaper keeps playing from the lightweight player process alone.
 4. **Decoding is GPU-accelerated**, so the CPU and system RAM aren't doing the heavy lifting of video decode — that work happens on dedicated hardware on your GPU, which is also why CPU usage stays low (around 1% in Task Manager during testing) even while actively playing video.
-5. **Smart Efficiency mode & trimming.** `rwp-player` enables Windows EcoQoS (`ProcessPowerThrottling`) when idle, paused, or playing at ≤ 60 FPS (and turns it off at 120 / 240 FPS for smoother pacing), uses a compact 32 KB read buffer, releases its decode buffer while paused, and compacts/trims its working set after the first loop or whenever private working set reaches 5 MB.
+5. **Smart Efficiency mode & trimming.** `rwp-player` enables Windows EcoQoS (`ProcessPowerThrottling`) when idle, paused, or playing at ≤ 60 FPS (and turns it off at 120 / 240 FPS for smoother pacing), uses a compact 32 KB read buffer, keeps its frame buffer ready for instant resume after pausing, and compacts/trims its working set after the first loop or whenever private working set reaches 5 MB.
 
 ## Display paths and fallback
 
@@ -161,7 +160,7 @@ Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
 
-**Shipped in 1.2.2:** 120 FPS and 240 FPS options for conversion and playback; automatic Windows Efficiency mode (EcoQoS) when idle, paused, or at ≤ 60 FPS (disabled at 120 / 240 FPS); 32 KB read buffer, chunked index loading, lazy/freed decode buffer on pause, stack-only window class check, `HeapCompact` trimming after the first loop and whenever private working set is ≥ 5 MB; updated exe version metadata.
+**Shipped in 1.2.2:** 120 FPS and 240 FPS options for conversion and playback; automatic Windows Efficiency mode (EcoQoS) when idle, paused, or at ≤ 60 FPS (disabled at 120 / 240 FPS); 32 KB read buffer, chunked index loading, stack-only window class check, `HeapCompact` trimming after the first loop and whenever private working set is ≥ 5 MB; updated exe version metadata.
 
 **Shipped in 1.2.1:** fixed horizontal overflow in the Samples tab so video cards wrap cleanly into responsive rows based on window width.
 
