@@ -26,6 +26,8 @@ fn main() {
                 .compile("rwp_va_shim");
             println!("cargo:rustc-link-lib=va");
             println!("cargo:rustc-link-lib=va-drm");
+            println!("cargo:rustc-link-lib=va-x11");
+            println!("cargo:rustc-link-lib=X11");
         }
     }
     // Đổi logo hoặc app.rc thì phải nhúng lại vào exe.

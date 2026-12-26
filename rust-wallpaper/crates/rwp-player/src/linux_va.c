@@ -15,11 +15,17 @@
 #include <va/va_dec_hevc.h>
 #include <va/va_drm.h>
 #include <va/va_drmcommon.h>
+#include <va/va_x11.h>
+#include <X11/Xlib.h>
 
 #define RWP_MAX_SURFACES 8
 
 typedef struct {
     int drm_fd;
+    Display *x11_dpy;
+    Window x11_root;
+    int x11_w;
+    int x11_h;
     VADisplay dpy;
     VAConfigID cfg;
     VAContextID ctx;
@@ -159,32 +165,13 @@ void rwp_va_close(RwpVa *va) {
     if (va->drm_fd >= 0) {
         close(va->drm_fd);
     }
+    if (va->x11_dpy) {
+        XCloseDisplay(va->x11_dpy);
+    }
     free(va);
 }
 
-RwpVa *rwp_va_open(uint32_t coded_w, uint32_t coded_h, int is_hevc, uint32_t num_surfaces) {
-    if (num_surfaces == 0 || num_surfaces > RWP_MAX_SURFACES) {
-        return NULL;
-    }
-    RwpVa *va = (RwpVa *)calloc(1, sizeof(RwpVa));
-    if (!va) return NULL;
-    va->drm_fd = -1;
-    va->cfg = VA_INVALID_ID;
-    va->ctx = VA_INVALID_ID;
-    va->coded_w = coded_w;
-    va->coded_h = coded_h;
-    va->is_hevc = is_hevc;
-
-    va->drm_fd = open_render_node();
-    if (va->drm_fd < 0) {
-        rwp_va_close(va);
-        return NULL;
-    }
-    va->dpy = vaGetDisplayDRM(va->drm_fd);
-    if (!va->dpy) {
-        rwp_va_close(va);
-        return NULL;
-    }
+static RwpVa *rwp_va_init_common(RwpVa *va, uint32_t coded_w, uint32_t coded_h, int is_hevc, uint32_t num_surfaces) {
     int major = 0, minor = 0;
     if (vaInitialize(va->dpy, &major, &minor) != VA_STATUS_SUCCESS) {
         rwp_va_close(va);
@@ -221,6 +208,105 @@ RwpVa *rwp_va_open(uint32_t coded_w, uint32_t coded_h, int is_hevc, uint32_t num
         return NULL;
     }
     return va;
+}
+
+RwpVa *rwp_va_open(uint32_t coded_w, uint32_t coded_h, int is_hevc, uint32_t num_surfaces) {
+    if (num_surfaces == 0 || num_surfaces > RWP_MAX_SURFACES) {
+        return NULL;
+    }
+    RwpVa *va = (RwpVa *)calloc(1, sizeof(RwpVa));
+    if (!va) return NULL;
+    va->drm_fd = -1;
+    va->cfg = VA_INVALID_ID;
+    va->ctx = VA_INVALID_ID;
+    va->coded_w = coded_w;
+    va->coded_h = coded_h;
+    va->is_hevc = is_hevc;
+
+    va->drm_fd = open_render_node();
+    if (va->drm_fd < 0) {
+        rwp_va_close(va);
+        return NULL;
+    }
+    va->dpy = vaGetDisplayDRM(va->drm_fd);
+    if (!va->dpy) {
+        rwp_va_close(va);
+        return NULL;
+    }
+    return rwp_va_init_common(va, coded_w, coded_h, is_hevc, num_surfaces);
+}
+
+RwpVa *rwp_va_open_x11(uint32_t coded_w, uint32_t coded_h, int is_hevc, uint32_t num_surfaces) {
+    if (num_surfaces == 0 || num_surfaces > RWP_MAX_SURFACES) {
+        return NULL;
+    }
+    RwpVa *va = (RwpVa *)calloc(1, sizeof(RwpVa));
+    if (!va) return NULL;
+    va->drm_fd = -1;
+    va->cfg = VA_INVALID_ID;
+    va->ctx = VA_INVALID_ID;
+    va->coded_w = coded_w;
+    va->coded_h = coded_h;
+    va->is_hevc = is_hevc;
+
+    va->x11_dpy = XOpenDisplay(NULL);
+    if (!va->x11_dpy) {
+        rwp_va_close(va);
+        return NULL;
+    }
+    int screen = DefaultScreen(va->x11_dpy);
+    va->x11_root = RootWindow(va->x11_dpy, screen);
+    va->x11_w = DisplayWidth(va->x11_dpy, screen);
+    va->x11_h = DisplayHeight(va->x11_dpy, screen);
+
+    va->dpy = vaGetDisplay(va->x11_dpy);
+    if (!va->dpy) {
+        rwp_va_close(va);
+        return NULL;
+    }
+    return rwp_va_init_common(va, coded_w, coded_h, is_hevc, num_surfaces);
+}
+
+int rwp_va_put_x11(RwpVa *va, uint8_t surface, uint32_t src_w, uint32_t src_h) {
+    if (!va || !va->x11_dpy || surface >= va->num_surfaces || src_w == 0 || src_h == 0) {
+        return -1;
+    }
+    if (vaSyncSurface(va->dpy, va->surfaces[surface]) != VA_STATUS_SUCCESS) {
+        return -2;
+    }
+    int dst_w = va->x11_w;
+    int dst_h = va->x11_h;
+    if (dst_w <= 0 || dst_h <= 0) {
+        return -3;
+    }
+    /* Aspect-ratio-preserving cover-crop */
+    double src_ar = (double)src_w / (double)src_h;
+    double dst_ar = (double)dst_w / (double)dst_h;
+    short sx = 0, sy = 0;
+    unsigned short sw = (unsigned short)src_w;
+    unsigned short sh = (unsigned short)src_h;
+    if (src_ar > dst_ar) {
+        double crop_w = (double)src_h * dst_ar;
+        if (crop_w < (double)src_w) {
+            sx = (short)(((double)src_w - crop_w) * 0.5);
+            sw = (unsigned short)crop_w;
+        }
+    } else {
+        double crop_h = (double)src_w / dst_ar;
+        if (crop_h < (double)src_h) {
+            sy = (short)(((double)src_h - crop_h) * 0.5);
+            sh = (unsigned short)crop_h;
+        }
+    }
+    VAStatus st = vaPutSurface(
+        va->dpy,
+        va->surfaces[surface],
+        (Drawable)va->x11_root,
+        sx, sy, sw, sh,
+        0, 0, (unsigned short)dst_w, (unsigned short)dst_h,
+        NULL, 0, VA_FRAME_PICTURE);
+    XFlush(va->x11_dpy);
+    return (st == VA_STATUS_SUCCESS) ? 0 : -4;
 }
 
 static void init_va_pic_h264(VAPictureH264 *p) {

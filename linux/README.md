@@ -14,7 +14,7 @@ Goal: keep the exact same **low-RAM, zero-bloat** design as Windows (**no `ffmpe
 | Studio GUI | `rwp-studio.exe` (`egui` / `eframe`) | **`rwp-studio`** (same `egui`/`eframe` UI, `sys_linux.rs`, `online_linux.rs`) |
 | Background daemon | `rwp-player.exe` (D3D11/DXVA + DirectComposition) | **`rwp-player`** daemon (Unix socket IPC + `.rwp` v2/v3 validation + `/proc/self/status` RSS + `/sys/class/power_supply` battery check) |
 | Hardware video decode | D3D11 Video / DXVA | Direct **`libva` (VA-API)** C shim (`src/linux_va.c`) consuming `rwp-h264` / `rwp-hevc` slices |
-| Zero-copy display | DirectComposition | **Wayland `zwlr_layer_shell_v1` + `zwp_linux_dmabuf_v1`** (`src/linux_wayland.rs`) |
+| Zero-copy display | DirectComposition | **Wayland `zwlr_layer_shell_v1` + `zwp_linux_dmabuf_v1` + `wp_viewporter`** (multi-monitor + cover-crop) with **X11 VA-API `vaPutSurface` fallback** |
 
 ## Setup H.264 / H.265 Codecs & Install on Linux
 
@@ -52,7 +52,7 @@ cargo build --release -p rwp-studio -p rwp-player -p rwp-pack
 - [x] `rwp-common`: Linux XDG data paths (`paths.rs`) and Unix Domain Socket IPC client (`ipc.rs`).
 - [x] `rwp-compiler` + `rwp-pack`: One-shot `ffmpeg` conversion backend (`ffmpeg.rs`) with automatic H.265 → H.264 fallback.
 - [x] `rwp-studio`: Full Linux port (`sys_linux.rs`, `online_linux.rs`, XDG autostart, `xdg-open`, `curl` + `sha256sum` + `ffmpeg` thumbnails).
-- [x] `rwp-player` Linux GPU backend (`linux_va.c`, `linux_wayland.rs`, `linux.rs`): direct `libva` (VA-API) H.264/HEVC slice decode with `DRM_PRIME_2` DMA-BUF export, Wayland `zwlr_layer_shell_v1` (`Layer::Background`, empty input region) + `zwp_linux_dmabuf_v1` zero-copy display, Unix socket IPC, `/proc/self/status` `VmRSS`, and `/sys/class/power_supply` battery hard-pause. Compiles cleanly on Ubuntu CI (`rwp-player`: 737 KB).
+- [x] `rwp-player` Linux GPU backend (`linux_va.c`, `linux_wayland.rs`, `linux.rs`): direct `libva` (VA-API) H.264/HEVC slice decode with `DRM_PRIME_2` DMA-BUF export, Wayland `zwlr_layer_shell_v1` (`Layer::Background`, empty input region, multi-monitor `sync_all_monitors`) + `wp_viewporter` cover-crop + `zwp_linux_dmabuf_v1` zero-copy display, X11 VA-API `vaPutSurface` fallback, Unix socket IPC, `/proc/self/status` `VmRSS`, and `/sys/class/power_supply` battery hard-pause.
 - [x] `linux/install.sh` + `linux/sky-wallpaper.desktop`: Auto-detects `apt` / `pacman` / `dnf` (with confirmation for RPM Fusion) and installs binaries/desktop entry.
 - [x] `.github/workflows/linux.yml`: Tests and builds `rwp-studio` (9.5 MB), `rwp-player` (737 KB), and `rwp-pack` (549 KB) on `ubuntu-latest`.
 - [ ] Live Linux GPU verification: Test actual Wayland display rendering and measure real `VmRSS` on Hyprland / Sway / KDE Wayland before publishing as a stable Linux release (not attached to the Windows `v1.2.3` `latest` release yet).

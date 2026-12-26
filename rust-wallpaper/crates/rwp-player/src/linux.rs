@@ -105,20 +105,23 @@ struct RwpHevcInput {
 
 extern "C" {
     fn rwp_va_open(coded_w: u32, coded_h: u32, is_hevc: i32, num_surfaces: u32) -> *mut c_void;
+    fn rwp_va_open_x11(coded_w: u32, coded_h: u32, is_hevc: i32, num_surfaces: u32) -> *mut c_void;
     fn rwp_va_close(va: *mut c_void);
     fn rwp_va_decode_h264(va: *mut c_void, input: *const RwpH264Input, nal: *const u8, nal_len: u32) -> i32;
     fn rwp_va_decode_hevc(va: *mut c_void, input: *const RwpHevcInput, nal: *const u8, nal_len: u32) -> i32;
     fn rwp_va_export_dmabuf(va: *mut c_void, surface: u8, out: *mut DmaBufFrame) -> i32;
+    fn rwp_va_put_x11(va: *mut c_void, surface: u8, src_w: u32, src_h: u32) -> i32;
 }
 
 struct VaDecoder {
     raw: *mut c_void,
     h264_sps: Option<rwp_h264::Sps>,
     h264_pps: Option<rwp_h264::Pps>,
+    x11_mode: bool,
 }
 
 impl VaDecoder {
-    fn open(stream: &Stream) -> Result<Self, String> {
+    fn open(stream: &Stream, x11_mode: bool) -> Result<Self, String> {
         let is_hevc = stream.is_hevc();
         let (h264_sps, h264_pps) = if let Some((sps_b, pps_b)) = stream.h264_params() {
             let sps = rwp_h264::parse_sps(sps_b)?;
@@ -127,11 +130,18 @@ impl VaDecoder {
         } else {
             (None, None)
         };
-        let raw = unsafe { rwp_va_open(stream.coded_w, stream.coded_h, i32::from(is_hevc), u32::from(SURFACES)) };
+        let raw = unsafe {
+            if x11_mode {
+                rwp_va_open_x11(stream.coded_w, stream.coded_h, i32::from(is_hevc), u32::from(SURFACES))
+            } else {
+                rwp_va_open(stream.coded_w, stream.coded_h, i32::from(is_hevc), u32::from(SURFACES))
+            }
+        };
         if raw.is_null() {
-            return Err("VA-API init failed (check /dev/dri/renderD128 and H.264/HEVC VA driver via vainfo)".into());
+            let kind = if x11_mode { "X11" } else { "DRM" };
+            return Err(format!("VA-API ({kind}) init failed (check GPU drivers via vainfo)"));
         }
-        Ok(VaDecoder { raw, h264_sps, h264_pps })
+        Ok(VaDecoder { raw, h264_sps, h264_pps, x11_mode })
     }
 
     fn decode(&mut self, surface: u8, pp: FrameParams<'_>, slices: &[&[u8]]) -> Result<(), String> {
@@ -258,6 +268,14 @@ impl VaDecoder {
         }
         Ok(frame)
     }
+
+    fn put_x11(&self, surface: u8, src_w: u32, src_h: u32) -> Result<(), String> {
+        let rc = unsafe { rwp_va_put_x11(self.raw, surface, src_w, src_h) };
+        if rc != 0 {
+            return Err(format!("VA-API X11 vaPutSurface failed (code {rc})"));
+        }
+        Ok(())
+    }
 }
 
 impl Drop for VaDecoder {
@@ -340,39 +358,66 @@ impl Daemon {
             self.state = PlayerState::Idle;
             return;
         };
-        let dec = match VaDecoder::open(stream) {
-            Ok(d) => d,
-            Err(e) => {
-                self.last_error = e;
-                self.state = PlayerState::ManualPause;
-                return;
+
+        // Prefer Wayland (wlr-layer-shell + DMA-BUF + wp_viewporter), fall back to X11 vaPutSurface.
+        let mut wayland_err = None;
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            match (WaylandPresenter::open(self.settings.sync_all_monitors), VaDecoder::open(stream, false)) {
+                (Ok(wl), Ok(dec)) => {
+                    eprintln!(
+                        "rwp-player: using Wayland + VA-API DMA-BUF ({} output(s))",
+                        wl.monitor_count()
+                    );
+                    self.decoder = Some(dec);
+                    self.wayland = Some(wl);
+                    self.state = PlayerState::Playing;
+                    self.last_error.clear();
+                    self.last_tick = Instant::now();
+                    self.step_frame();
+                    return;
+                }
+                (Err(e), _) | (_, Err(e)) => wayland_err = Some(e),
             }
-        };
-        let wl = match WaylandPresenter::open() {
-            Ok(w) => w,
-            Err(e) => {
-                self.last_error = e;
-                self.state = PlayerState::ManualPause;
-                return;
+        }
+
+        if std::env::var_os("DISPLAY").is_some() {
+            match VaDecoder::open(stream, true) {
+                Ok(dec) => {
+                    eprintln!("rwp-player: using X11 VA-API fallback (vaPutSurface)");
+                    self.decoder = Some(dec);
+                    self.wayland = None;
+                    self.state = PlayerState::Playing;
+                    self.last_error.clear();
+                    self.last_tick = Instant::now();
+                    self.step_frame();
+                    return;
+                }
+                Err(x_err) => {
+                    self.last_error = match wayland_err {
+                        Some(w_err) => format!("{w_err}; X11 fallback: {x_err}"),
+                        None => x_err,
+                    };
+                    self.state = PlayerState::ManualPause;
+                    return;
+                }
             }
-        };
-        self.decoder = Some(dec);
-        self.wayland = Some(wl);
-        self.state = PlayerState::Playing;
-        self.last_error.clear();
-        self.last_tick = Instant::now();
-        self.step_frame();
+        }
+
+        self.last_error = wayland_err.unwrap_or_else(|| "Neither WAYLAND_DISPLAY nor DISPLAY is set".into());
+        self.state = PlayerState::ManualPause;
     }
 
     fn step_frame(&mut self) {
-        let (Some(stream), Some(dec), Some(wl)) = (self.stream.as_mut(), self.decoder.as_mut(), self.wayland.as_mut()) else {
+        let (Some(stream), Some(dec)) = (self.stream.as_mut(), self.decoder.as_mut()) else {
             return;
         };
-        if wl.is_closed() {
-            self.stop_gpu();
-            self.state = PlayerState::ManualPause;
-            self.last_error = "Wayland surface closed by compositor".into();
-            return;
+        if let Some(wl) = self.wayland.as_ref() {
+            if wl.is_closed() {
+                self.stop_gpu();
+                self.state = PlayerState::ManualPause;
+                self.last_error = "Wayland surface closed by compositor".into();
+                return;
+            }
         }
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).min(Duration::from_secs(1));
@@ -380,14 +425,23 @@ impl Daemon {
         self.elapsed_100ns += (dt.as_nanos() / 100) as i64;
         let idx = pacing::frame_index(self.elapsed_100ns, stream.fps, stream.frame_count, true);
         if self.last_frame == Some(idx) {
-            wl.pump();
+            if let Some(wl) = self.wayland.as_mut() {
+                wl.pump();
+            }
             return;
         }
+        let disp_w = stream.coded_w;
+        let disp_h = stream.coded_h;
+        let x11_mode = dec.x11_mode;
         let res = stream
             .advance_with(idx, &mut |surface, pp, slices| dec.decode(surface, pp, slices))
             .and_then(|surface| {
-                let frame = dec.export_dmabuf(surface)?;
-                wl.present_dmabuf(&frame)?;
+                if x11_mode {
+                    dec.put_x11(surface, disp_w, disp_h)?;
+                } else if let Some(wl) = self.wayland.as_mut() {
+                    let frame = dec.export_dmabuf(surface)?;
+                    wl.present_dmabuf(&frame)?;
+                }
                 stream.mark_shown(surface);
                 Ok(())
             });
@@ -440,8 +494,10 @@ impl Daemon {
                 }
             },
             IpcCommand::UpdateSettings { settings } => {
+                let mon_changed = self.settings.sync_all_monitors != settings.sync_all_monitors;
                 self.settings = settings.normalized();
-                if self.wallpaper.is_some() && self.state != PlayerState::Playing {
+                if self.wallpaper.is_some() && (self.state != PlayerState::Playing || mon_changed) {
+                    self.stop_gpu();
                     self.try_start_gpu();
                 }
                 IpcResponse::Ok
