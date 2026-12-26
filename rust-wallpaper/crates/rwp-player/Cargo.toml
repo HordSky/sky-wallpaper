@@ -42,5 +42,14 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
 [build-dependencies]
 embed-resource = "3"
+
+[target.'cfg(target_os = "linux")'.build-dependencies]
+cc = "1"

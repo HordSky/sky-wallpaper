@@ -12,8 +12,21 @@ use std::path::PathBuf;
 include!("shaders/fxc_compile.rs");
 
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows" {
         embed_resource::compile("app.rc", embed_resource::NONE).manifest_optional().unwrap();
+    } else if target_os == "linux" {
+        #[cfg(target_os = "linux")]
+        {
+            println!("cargo:rerun-if-changed=src/linux_va.c");
+            cc::Build::new()
+                .file("src/linux_va.c")
+                .flag_if_supported("-Wall")
+                .flag_if_supported("-Wextra")
+                .compile("rwp_va_shim");
+            println!("cargo:rustc-link-lib=va");
+            println!("cargo:rustc-link-lib=va-drm");
+        }
     }
     // Đổi logo hoặc app.rc thì phải nhúng lại vào exe.
     println!("cargo:rerun-if-changed=app.rc");

@@ -37,6 +37,8 @@ mod watch;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_wayland;
 
 #[cfg(target_os = "linux")]
 fn main() {

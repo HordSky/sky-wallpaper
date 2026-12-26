@@ -94,6 +94,24 @@ impl Stream {
         matches!(self.session, DecoderSession::Hevc(_))
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn h264_params(&self) -> Option<(&[u8], &[u8])> {
+        if self.is_hevc() {
+            None
+        } else {
+            Some((&self.reader.header.sps, &self.reader.header.pps))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn hevc_params(&self) -> Option<(&[u8], &[u8], &[u8])> {
+        if self.is_hevc() {
+            Some((&self.reader.header.vps, &self.reader.header.sps, &self.reader.header.pps))
+        } else {
+            None
+        }
+    }
+
     /// Giải mã khung `i` (khung kế tiếp mà `reader` sẽ đọc) bằng `decode(mặt, tham số ảnh, các slice)`.
     fn decode_one(&mut self, i: u32, decode: &mut DecodeFn<'_>) -> Result<u8, String> {
         let (idx, _) = self.reader.read_next(&mut self.buf).map_err(|e| e.to_string())?.ok_or("hết video")?;

@@ -36,11 +36,13 @@ struct RbspBits<'a> {
     zeros: u8,
     cur: u8,
     rem: u8,
+    /// Total RBSP bits consumed since the start of the NAL payload (after the 1-byte NAL header).
+    bits_read: usize,
 }
 
 impl<'a> RbspBits<'a> {
     fn new(nal: &'a [u8]) -> Self {
-        RbspBits { d: nal.get(1..).unwrap_or(&[]), idx: 0, zeros: 0, cur: 0, rem: 0 }
+        RbspBits { d: nal.get(1..).unwrap_or(&[]), idx: 0, zeros: 0, cur: 0, rem: 0, bits_read: 0 }
     }
 }
 
@@ -62,6 +64,7 @@ impl BitSource for RbspBits<'_> {
             }
         }
         self.rem -= 1;
+        self.bits_read += 1;
         Ok(((self.cur >> self.rem) & 1) == 1)
     }
 }
@@ -464,6 +467,149 @@ pub fn parse_slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<Slice> {
         }
     }
     Ok(s)
+}
+
+/// Extended slice header fields required by long-form hardware decoders (e.g., Linux VA-API).
+#[derive(Debug, Clone, Default)]
+pub struct SliceDetail {
+    pub slice: Slice,
+    /// Bit offset from start of NAL (including the 8-bit NAL header byte), excluding emulation prevention bytes.
+    pub data_bit_offset: u32,
+    pub direct_spatial_mv_pred_flag: u8,
+    pub luma_log2_weight_denom: u8,
+    pub chroma_log2_weight_denom: u8,
+    pub slice_qp_delta: i8,
+    pub disable_deblocking_filter_idc: u8,
+    pub slice_alpha_c0_offset_div2: i8,
+    pub slice_beta_offset_div2: i8,
+}
+
+/// Parse full H.264 slice header (through deblocking parameters) for VA-API `VASliceParameterBufferH264`.
+pub fn parse_slice_detail(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<SliceDetail> {
+    let head = *nal.first().ok_or("NAL rỗng")?;
+    if !matches!(head & 31, 1 | 5) {
+        return Err("NAL không phải slice");
+    }
+    let r = &mut BitReader { src: RbspBits::new(nal) };
+    let mut d = SliceDetail::default();
+    let s = &mut d.slice;
+    s.nal_ref_idc = (head >> 5) & 3;
+    s.idr = head & 31 == 5;
+    s.first_mb = r.ue()?;
+    s.slice_type = r.ue_max(9)? % 5;
+    if r.ue_max(255)? != pps.id {
+        return Err("slice trỏ tới PPS khác");
+    }
+    if !sps.frame_mbs_only {
+        return Err("không hỗ trợ video interlaced");
+    }
+    s.frame_num = r.u(sps.log2_max_frame_num)?;
+    if s.idr {
+        s.idr_pic_id = r.ue_max(65535)?;
+    }
+    if sps.poc_type == 0 {
+        s.poc_lsb = r.u(sps.log2_max_poc_lsb)?;
+        if pps.bottom_field_pic_order_present {
+            s.delta_poc_bottom = r.se()?;
+        }
+    } else if sps.poc_type == 1 && !sps.delta_pic_order_always_zero {
+        r.se()?;
+        if pps.bottom_field_pic_order_present {
+            r.se()?;
+        }
+    }
+    if pps.redundant_pic_cnt_present {
+        r.ue()?;
+    }
+    let b = s.slice_type == 1;
+    let p = matches!(s.slice_type, 0 | 3);
+    if b {
+        d.direct_spatial_mv_pred_flag = u8::from(r.bit()?);
+    }
+    let (mut l0, mut l1) = (pps.num_ref_idx_l0, pps.num_ref_idx_l1);
+    if (p || b) && r.bit()? {
+        l0 = r.ue_max(31)? + 1;
+        if b {
+            l1 = r.ue_max(31)? + 1;
+        }
+    }
+    if p || b {
+        s.num_ref_idx_l0 = l0;
+    }
+    let lists: u32 = if b { 2 } else { u32::from(p) };
+    for _ in 0..lists {
+        if r.bit()? {
+            let mut n = 0;
+            while r.ue_max(3)? != 3 {
+                r.ue()?;
+                n += 1;
+                if n > 64 {
+                    return Err("danh sách tham chiếu quá dài");
+                }
+            }
+        }
+    }
+    if (p && pps.weighted_pred) || (b && pps.weighted_bipred_idc == 1) {
+        let chroma = sps.chroma_format_idc != 0;
+        d.luma_log2_weight_denom = r.ue_max(7)? as u8;
+        if chroma {
+            d.chroma_log2_weight_denom = r.ue_max(7)? as u8;
+        }
+        for count in [l0, if b { l1 } else { 0 }] {
+            for _ in 0..count {
+                if r.bit()? {
+                    r.se()?;
+                    r.se()?;
+                }
+                if chroma && r.bit()? {
+                    for _ in 0..4 {
+                        r.se()?;
+                    }
+                }
+            }
+        }
+    }
+    if s.nal_ref_idc != 0 {
+        if s.idr {
+            r.bit()?;
+            s.long_term = r.bit()?;
+        } else {
+            s.mmco = r.bit()?;
+            if s.mmco {
+                for _ in 0..64 {
+                    let op = r.ue_max(6)?;
+                    if op == 0 {
+                        break;
+                    }
+                    if op != 5 {
+                        r.ue()?;
+                    }
+                    if op == 3 {
+                        r.ue()?;
+                    }
+                }
+            }
+        }
+    }
+    if pps.entropy_coding_mode && !matches!(s.slice_type, 2 | 4) {
+        let _cabac_init_idc = r.ue_max(2)?;
+    }
+    d.slice_qp_delta = r.se()?.clamp(-128, 127) as i8;
+    if matches!(s.slice_type, 3 | 4) {
+        if s.slice_type == 3 {
+            let _ = r.bit()?;
+        }
+        let _ = r.se()?;
+    }
+    if pps.deblocking_control_present {
+        d.disable_deblocking_filter_idc = r.ue_max(2)? as u8;
+        if d.disable_deblocking_filter_idc != 1 {
+            d.slice_alpha_c0_offset_div2 = r.se()?.clamp(-128, 127) as i8;
+            d.slice_beta_offset_div2 = r.se()?.clamp(-128, 127) as i8;
+        }
+    }
+    d.data_bit_offset = 8 + r.src.bits_read as u32;
+    Ok(d)
 }
 
 #[derive(Debug, Default)]
