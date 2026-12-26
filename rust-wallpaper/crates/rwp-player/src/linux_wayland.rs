@@ -4,7 +4,7 @@
 //! so desktop icons remain clickable, and attaches VA-API exported NV12 DMA-BUF surfaces
 //! directly as `wl_buffer` objects (zero CPU frame copies, zero OpenGL/Vulkan runtime).
 
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsRawFd, BorrowedFd};
 use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_output, wl_region, wl_registry, wl_surface,
 };
@@ -15,7 +15,6 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 #[repr(C)]
-#[derive(Clone, Copy)]
 pub struct DmaBufFrame {
     pub fds: [i32; 4],
     pub num_objects: u32,
@@ -256,13 +255,27 @@ impl WaylandPresenter {
         self.surface.commit();
 
         self.conn.flush().map_err(|e| format!("Wayland flush failed: {e}"))?;
-        let _ = self.queue.dispatch_pending(&mut self.state);
+        self.pump();
         Ok(())
     }
 
     pub fn pump(&mut self) {
-        let _ = self.queue.dispatch_pending(&mut self.state);
         let _ = self.conn.flush();
+        let _ = self.queue.dispatch_pending(&mut self.state);
+        if let Some(guard) = self.queue.prepare_read() {
+            let mut pfd = libc::pollfd {
+                fd: guard.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+            if rc > 0 && (pfd.revents & libc::POLLIN) != 0 {
+                let _ = guard.read();
+            } else {
+                drop(guard);
+            }
+        }
+        let _ = self.queue.dispatch_pending(&mut self.state);
     }
 }
 
