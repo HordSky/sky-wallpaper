@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "video",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/00ec16b9.mp4",
+      "sha256": "73cbb632e2321be590f02ebd69e997c85a05f440ed1b0338bcfdddd431813fae",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "npocdwwy",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/00ec16b9.jpg"
+    },
+    {
       "name": "morning-breeze-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/4642f93c.mp4",
       "sha256": "c6ecae985555c983b1a1ba8cbbdb9d53a6e48057a4eb052e88b021bbd8050471",
