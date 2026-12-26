@@ -23,7 +23,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - **Smoother switcher transitions:** cached GDI text masks (rendered only when selection changes), exact trapezoid scanline clipping per 3D card, dirty-row buffer clearing, stack-allocated slot sorting, center-first thumbnail loading, and avoiding redundant layered window updates.
 - **Global hotkeys & theme customization:** configure next/previous wallpaper hotkeys and customize Studio background and text colors in Settings.
 
-- **Linux support (VA-API + Wayland DMA-BUF multi-monitor + X11 fallback):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, full `rwp-studio` Linux build, minimal `rwp-player` Linux GPU backend (`linux_va.c` direct `libva` H.264/HEVC slice decode + `linux_wayland.rs` `zwlr_layer_shell_v1` + `wp_viewporter` cover-crop + multi-monitor `sync_all_monitors` + `zwp_linux_dmabuf_v1` zero-copy display + X11 VA-API `vaPutSurface` fallback, zero ffmpeg/mpv/GStreamer/OpenGL/Vulkan overhead), distro-aware H.264/H.265 setup script (`linux/install.sh`), and `sky-wallpaper-linux-x86_64-1.2.3.zip` attached to the `v1.2.3` release (CI-verified on Ubuntu; live GPU testing feedback welcome). See [`linux/README.md`](linux/README.md) for architecture details.
+- **Linux support (VA-API + Wayland DMA-BUF multi-monitor + X11 fallback):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, full `rwp-studio` Linux build, minimal `rwp-player` Linux GPU backend (`linux_va.c` direct `libva` H.264/HEVC slice decode + `linux_wayland.rs` `zwlr_layer_shell_v1` + `wp_viewporter` cover-crop + multi-monitor `sync_all_monitors` + `zwp_linux_dmabuf_v1` zero-copy display + X11 VA-API `vaPutSurface` fallback, zero ffmpeg/mpv/GStreamer/OpenGL/Vulkan overhead), distro-aware H.264/H.265 setup script (`linux/install.sh`), and `SkyWallpaper-1.2.3-x86_64.AppImage` attached to the `v1.2.3` release (CI-verified on Ubuntu; live GPU testing feedback welcome). See [`linux/README.md`](linux/README.md) for architecture details.
 
 ## What's new in 1.2.2
 
@@ -76,10 +76,10 @@ Notes on that table:
 - A GPU with hardware video decode support (practically any GPU from the last decade qualifies; this is the same decoder Windows itself uses to play video).
 - No specific RAM/CPU minimums beyond what's needed to run Windows itself — the app's own footprint is a few megabytes.
 
-### Linux (`sky-wallpaper-linux-x86_64-1.2.3.zip`)
+### Linux (`SkyWallpaper-1.2.3-x86_64.AppImage`)
 - `ffmpeg` (only used during one-time conversion, 0 MB background RAM), `libva` / VA-API GPU drivers, and either a Wayland compositor supporting `zwlr_layer_shell_v1` + `zwp_linux_dmabuf_v1` v3+ (with optional `wp_viewporter` for cover-crop scaling and multi-monitor sync) or an X11 session with VA-API (`vaPutSurface` fallback).
-- Run [`linux/install.sh`](linux/install.sh) to auto-detect your distro (`apt`, `pacman`, `dnf` with confirmation for RPM Fusion, or `zypper`) and verify H.264 / H.265 hardware decode profiles via `vainfo`.
-- Download `sky-wallpaper-linux-x86_64-1.2.3.zip` from the `v1.2.3` [Releases](../../releases) page (CI-verified on Ubuntu; live GPU feedback welcome). See [`linux/README.md`](linux/README.md).
+- Download `SkyWallpaper-1.2.3-x86_64.AppImage` from the `v1.2.3` [Releases](../../releases) page, run `chmod +x SkyWallpaper-1.2.3-x86_64.AppImage && ./SkyWallpaper-1.2.3-x86_64.AppImage` (CI-verified on Ubuntu; live GPU feedback welcome).
+- Run [`linux/install.sh`](linux/install.sh) (`--codecs`) to auto-detect your distro (`apt`, `pacman`, `dnf` with confirmation for RPM Fusion, or `zypper`) and verify H.264 / H.265 hardware decode profiles via `vainfo`. See [`linux/README.md`](linux/README.md).
 
 ## Installation
 
