@@ -23,7 +23,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - **Smoother switcher transitions:** cached GDI text masks (rendered only when selection changes), exact trapezoid scanline clipping per 3D card, dirty-row buffer clearing, stack-allocated slot sorting, center-first thumbnail loading, and avoiding redundant layered window updates.
 - **Global hotkeys & theme customization:** configure next/previous wallpaper hotkeys and customize Studio background and text colors in Settings.
 
-- **Linux support (preview / in progress):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, minimal Linux `rwp-player` daemon (`linux.rs`), distro-aware H.264/H.265 VA-API setup script (`linux/install.sh`), and Ubuntu CI workflow (`.github/workflows/linux.yml`) that tests and uploads Linux preview binaries. See [`linux/README.md`](linux/README.md) for architecture details.
+- **Linux support (VA-API + Wayland DMA-BUF, CI-verified / awaiting live GPU test):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, full `rwp-studio` Linux build, minimal `rwp-player` Linux GPU backend (`linux_va.c` direct `libva` H.264/HEVC slice decode + `linux_wayland.rs` `zwlr_layer_shell_v1` + `zwp_linux_dmabuf_v1` zero-copy display, 737 KB binary with zero ffmpeg/mpv/GStreamer/OpenGL/Vulkan overhead), distro-aware H.264/H.265 setup script (`linux/install.sh`), and green Ubuntu CI workflow (`.github/workflows/linux.yml`). Live Wayland GPU testing is still pending before publishing as a stable Linux release. See [`linux/README.md`](linux/README.md) for architecture details.
 
 ## What's new in 1.2.2
 
@@ -76,10 +76,10 @@ Notes on that table:
 - A GPU with hardware video decode support (practically any GPU from the last decade qualifies; this is the same decoder Windows itself uses to play video).
 - No specific RAM/CPU minimums beyond what's needed to run Windows itself — the app's own footprint is a few megabytes.
 
-### Linux (preview / in progress)
-- `ffmpeg` (only used during one-time conversion, 0 MB background RAM) and `libva` / VA-API GPU drivers.
+### Linux (CI-verified / awaiting live GPU test)
+- `ffmpeg` (only used during one-time conversion, 0 MB background RAM), `libva` / VA-API GPU drivers, and a Wayland compositor supporting `zwlr_layer_shell_v1` and `zwp_linux_dmabuf_v1` v3+ (e.g. Hyprland, Sway, or other wlroots-based compositors).
 - Run [`linux/install.sh`](linux/install.sh) to auto-detect your distro (`apt`, `pacman`, `dnf` with confirmation for RPM Fusion, or `zypper`) and verify H.264 / H.265 hardware decode profiles via `vainfo`.
-- `rwp-pack` (video → `.rwp` v2/v3 converter & verifier) and the minimal `rwp-player` Unix-socket daemon build on Ubuntu CI; the Wayland `wlr-layer-shell + libva + DMA-BUF` GPU presenter is planned next. See [`linux/README.md`](linux/README.md).
+- `rwp-studio` (9.5 MB), `rwp-player` (737 KB, direct `libva` + Wayland DMA-BUF), and `rwp-pack` (549 KB) all build cleanly on Ubuntu CI; live Linux GPU rendering and RSS measurement are still pending before publishing to Releases. See [`linux/README.md`](linux/README.md).
 
 ## Installation
 
