@@ -15,6 +15,9 @@ eframe = { version = "0", default-features = false, features = ["glow", "default
 rfd = "0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
+[target.'cfg(unix)'.dependencies]
+eframe = { version = "0", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.6"
 windows = { workspace = true, features = [
