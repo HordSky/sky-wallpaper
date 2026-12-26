@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "sakura-blade-elegance-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/edac18ad.mp4",
+      "sha256": "ddeac6f24560c9acad8c1255d82e5ab283809c8f6c52dc044412a1f8a3da0c1c",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "duongpmtri-cell",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/edac18ad.jpg"
+    },
+    {
       "name": "Columbina Holding The Moon",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/66070161.mp4",
       "sha256": "be3b33f22e66aa4791cb3ccabb8bd85f07c1796523b120b500b582849f193141",
