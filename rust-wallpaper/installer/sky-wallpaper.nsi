@@ -1,4 +1,4 @@
-; Trình cài đặt Sky Wallpaper 1.2.4 (cài theo người dùng, không cần quyền admin).
+﻿; Trình cài đặt Sky Wallpaper 1.2.5 (cài theo người dùng, không cần quyền admin).
 ; Dựng: makensis -DBIN=<thư mục chứa rwp-*.exe> -DICON=<sky.ico> -DOUT=<tệp setup.exe> sky-wallpaper.nsi
 Unicode true
 SetCompressor /SOLID lzma
@@ -6,7 +6,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !define APP "Sky Wallpaper"
-!define VER "1.2.4"
+!define VER "1.2.5"
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SkyWallpaper"
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define RUNVAL "RustWallpaperPlayer"   ; trùng RUN_VALUE trong rwp-studio/src/sys.rs
@@ -16,7 +16,7 @@ OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\Sky Wallpaper"
 InstallDirRegKey HKCU "Software\SkyWallpaper" "InstallDir"
 
-VIProductVersion "1.2.4.0"
+VIProductVersion "1.2.5.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileVersion" "${VER}"
 VIAddVersionKey "ProductVersion" "${VER}"
@@ -214,3 +214,4 @@ Section "Uninstall"
   MessageBox MB_YESNO|MB_ICONQUESTION "$(STR_ASKDATA)" IDNO +2
   RMDir /r "$LOCALAPPDATA\RustWallpaper"
 SectionEnd
+

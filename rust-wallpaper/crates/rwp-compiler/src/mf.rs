@@ -199,7 +199,7 @@ impl MfSource {
                 width,
                 height,
                 default_stride,
-                buf: vec![0u8; (width * height * 4) as usize],
+                buf: vec![0u8; width as usize * height as usize * 4],
             })
         }
     }
@@ -213,8 +213,8 @@ impl MfSource {
             .GetUINT64(&MF_MT_FRAME_SIZE)
             .map(split_u64)
             .map_err(|e| CompileError::Media(hr_text(&e)))?;
-        if w == 0 || h == 0 {
-            return Err(CompileError::Media("Kích thước khung hình không hợp lệ".into()));
+        if w == 0 || h == 0 || w > 16384 || h > 16384 {
+            return Err(CompileError::Unsupported(format!("Kích thước video lạ: {w}x{h}")));
         }
         self.width = w;
         self.height = h;
@@ -222,7 +222,7 @@ impl MfSource {
             .GetUINT32(&MF_MT_DEFAULT_STRIDE)
             .map(|v| v as i32)
             .unwrap_or((w * 4) as i32);
-        self.buf.resize((w * h * 4) as usize, 0);
+        self.buf.resize(w as usize * h as usize * 4, 0);
         Ok(())
     }
 

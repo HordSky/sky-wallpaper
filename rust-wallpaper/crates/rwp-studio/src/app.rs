@@ -252,9 +252,15 @@ pub(crate) fn setup_fonts(ctx: &egui::Context, lang: Lang) {
     if lang == Lang::Ja {
         wanted.push(("ja", vec!["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"]));
     }
-    wanted.push(("cjk", vec!["msyh.ttc", "msyh.ttf", "simsun.ttc"]));
-    wanted.push(("ko", vec!["malgun.ttf", "gulim.ttc"]));
-    wanted.push(("indic", vec!["Nirmala.ttf", "Nirmala.ttc", "NirmalaUI.ttf"]));
+    if matches!(lang, Lang::Zh | Lang::Ja) {
+        wanted.push(("cjk", vec!["msyh.ttc", "msyh.ttf", "simsun.ttc"]));
+    }
+    if lang == Lang::Ko {
+        wanted.push(("ko", vec!["malgun.ttf", "gulim.ttc"]));
+    }
+    if lang == Lang::Hi {
+        wanted.push(("indic", vec!["Nirmala.ttf", "Nirmala.ttc", "NirmalaUI.ttf"]));
+    }
     for (key, files) in wanted {
         let found = files.iter().find_map(|f| std::fs::read(PathBuf::from(&windir).join("Fonts").join(f)).ok());
         let Some(bytes) = found else { continue };
@@ -347,7 +353,6 @@ fn hotkey_key_name(k: egui::Key) -> Option<&'static str> {
 
 impl StudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        #[cfg(windows)]
         #[cfg(windows)]
         let _ = window_vibrancy::apply_acrylic(cc, Some((14, 16, 24, 120)));
         let lang = i18n::resolve(&AppSettings::load().language);

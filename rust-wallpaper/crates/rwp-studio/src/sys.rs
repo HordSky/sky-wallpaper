@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Storage::StorageFile;
 use windows::System::UserProfile::LockScreen;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
@@ -132,8 +132,9 @@ pub fn set_autostart(enable: bool) -> Result<(), String> {
             RegSetValueExW(key, RUN_VALUE, None, REG_SZ, Some(bytes)).ok()
         } else {
             let r = RegDeleteValueW(key, RUN_VALUE);
-            // Không có giá trị sẵn cũng coi như thành công.
-            if r.is_err() && !autostart_enabled() {
+            // Không có giá trị sẵn cũng coi như thành công. Không gọi
+            // `autostart_enabled()` ở đây: hàm đó có thể ghi lại khóa Run.
+            if r == ERROR_FILE_NOT_FOUND {
                 Ok(())
             } else {
                 r.ok()

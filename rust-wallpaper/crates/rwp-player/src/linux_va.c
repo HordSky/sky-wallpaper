@@ -310,6 +310,9 @@ static RwpVa *rwp_va_init_common(RwpVa *va, uint32_t coded_w, uint32_t coded_h, 
     VAStatus st = p_vaInitialize(va->dpy, &major, &minor);
     if (st != VA_STATUS_SUCCESS) {
         snprintf(g_va_error, sizeof(g_va_error), "vaInitialize failed (VA error %d; check GPU/VA-API drivers)", (int)st);
+        /* vaTerminate must only be called on an initialized display; keep rwp_va_close
+         * from calling into libva, but still close the DRM fd / X11 display. */
+        va->dpy = NULL;
         rwp_va_close(va);
         return NULL;
     }
@@ -572,6 +575,147 @@ int rwp_va_decode_h264(RwpVa *va, const RwpH264Input *in, const uint8_t *nal, ui
     return (st == VA_STATUS_SUCCESS && st_end == VA_STATUS_SUCCESS) ? 0 : -3;
 }
 
+/* Multi-slice frames (e.g. H.264/HEVC MP4s produced by hardware encoders with
+ * several slices per picture). Frames with a single slice keep using the
+ * original functions above unchanged. */
+#define RWP_MAX_SLICES 256
+
+typedef struct {
+    const uint8_t *data;
+    uint32_t size;
+    uint32_t first_mb_in_slice;
+    uint8_t slice_type;
+    uint8_t direct_spatial_mv_pred_flag;
+    uint8_t luma_log2_weight_denom;
+    uint8_t chroma_log2_weight_denom;
+    int8_t slice_qp_delta;
+    uint8_t disable_deblocking_filter_idc;
+    int8_t slice_alpha_c0_offset_div2;
+    int8_t slice_beta_offset_div2;
+    uint32_t slice_data_bit_offset;
+} RwpH264Slice;
+
+typedef struct {
+    const uint8_t *data;
+    uint32_t size;
+} RwpSliceBuf;
+
+int rwp_va_decode_h264_slices(RwpVa *va, const RwpH264Input *in, const RwpH264Slice *slices, uint32_t count) {
+    if (!va || !in || !slices || count < 2 || count > RWP_MAX_SLICES || in->curr_surface >= va->num_surfaces) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (!slices[i].data || slices[i].size == 0) {
+            return -1;
+        }
+    }
+
+    VAPictureParameterBufferH264 pp;
+    memset(&pp, 0, sizeof(pp));
+    pp.CurrPic.picture_id = va->surfaces[in->curr_surface];
+    pp.CurrPic.frame_idx = in->curr_frame_num;
+    pp.CurrPic.flags = in->is_ref ? VA_PICTURE_H264_SHORT_TERM_REFERENCE : 0;
+    pp.CurrPic.TopFieldOrderCnt = in->curr_top_poc;
+    pp.CurrPic.BottomFieldOrderCnt = in->curr_bot_poc;
+    for (int i = 0; i < 16; i++) {
+        init_va_pic_h264(&pp.ReferenceFrames[i]);
+    }
+    if (in->has_ref && in->ref_surface < va->num_surfaces) {
+        pp.ReferenceFrames[0].picture_id = va->surfaces[in->ref_surface];
+        pp.ReferenceFrames[0].frame_idx = in->ref_frame_num;
+        pp.ReferenceFrames[0].flags = VA_PICTURE_H264_SHORT_TERM_REFERENCE;
+        pp.ReferenceFrames[0].TopFieldOrderCnt = in->ref_top_poc;
+        pp.ReferenceFrames[0].BottomFieldOrderCnt = in->ref_bot_poc;
+    }
+    pp.picture_width_in_mbs_minus1 = in->picture_width_in_mbs_minus1;
+    pp.picture_height_in_mbs_minus1 = in->picture_height_in_mbs_minus1;
+    pp.bit_depth_luma_minus8 = in->bit_depth_luma_minus8;
+    pp.bit_depth_chroma_minus8 = in->bit_depth_chroma_minus8;
+    pp.num_ref_frames = in->num_ref_frames;
+    pp.seq_fields.bits.chroma_format_idc = in->chroma_format_idc;
+    pp.seq_fields.bits.frame_mbs_only_flag = 1;
+    pp.seq_fields.bits.direct_8x8_inference_flag = in->direct_8x8_inference_flag;
+    pp.seq_fields.bits.delta_pic_order_always_zero_flag = in->delta_pic_order_always_zero_flag;
+    pp.seq_fields.bits.pic_order_cnt_type = in->pic_order_cnt_type;
+    pp.pic_init_qp_minus26 = in->pic_init_qp_minus26;
+    pp.chroma_qp_index_offset = (int8_t)in->chroma_qp_index_offset;
+    pp.second_chroma_qp_index_offset = in->second_chroma_qp_index_offset;
+    pp.pic_fields.bits.entropy_coding_mode_flag = in->entropy_coding_mode_flag;
+    pp.pic_fields.bits.weighted_pred_flag = in->weighted_pred_flag;
+    pp.pic_fields.bits.weighted_bipred_idc = in->weighted_bipred_idc;
+    pp.pic_fields.bits.transform_8x8_mode_flag = in->transform_8x8_mode_flag;
+    pp.pic_fields.bits.constrained_intra_pred_flag = in->constrained_intra_pred_flag;
+    pp.pic_fields.bits.pic_order_present_flag = in->pic_order_present_flag;
+    pp.pic_fields.bits.deblocking_filter_control_present_flag = in->deblocking_filter_control_present_flag;
+    pp.pic_fields.bits.redundant_pic_cnt_present_flag = in->redundant_pic_cnt_present_flag;
+    pp.pic_fields.bits.reference_pic_flag = in->is_ref;
+    pp.frame_num = in->curr_frame_num;
+
+    VAIQMatrixBufferH264 iq;
+    memset(&iq, 16, sizeof(iq));
+
+    VABufferID bufs[2 + 2 * RWP_MAX_SLICES];
+    const int max_bufs = 2 + 2 * (int)RWP_MAX_SLICES;
+    for (int i = 0; i < max_bufs; i++) bufs[i] = VA_INVALID_ID;
+
+    int nb = 0;
+    VAStatus st = p_vaCreateBuffer(va->dpy, va->ctx, VAPictureParameterBufferType, sizeof(pp), 1, &pp, &bufs[nb]);
+    if (st == VA_STATUS_SUCCESS) nb++;
+    if (st == VA_STATUS_SUCCESS) {
+        st = p_vaCreateBuffer(va->dpy, va->ctx, VAIQMatrixBufferType, sizeof(iq), 1, &iq, &bufs[nb]);
+        if (st == VA_STATUS_SUCCESS) nb++;
+    }
+    for (uint32_t i = 0; st == VA_STATUS_SUCCESS && i < count; i++) {
+        VASliceParameterBufferH264 sp;
+        memset(&sp, 0, sizeof(sp));
+        sp.slice_data_size = slices[i].size;
+        sp.slice_data_offset = 0;
+        sp.slice_data_flag = VA_SLICE_DATA_FLAG_ALL;
+        sp.slice_data_bit_offset = (uint16_t)slices[i].slice_data_bit_offset;
+        sp.first_mb_in_slice = (uint16_t)slices[i].first_mb_in_slice;
+        sp.slice_type = slices[i].slice_type;
+        sp.direct_spatial_mv_pred_flag = slices[i].direct_spatial_mv_pred_flag;
+        sp.num_ref_idx_l0_active_minus1 = in->num_ref_idx_l0_active_minus1;
+        sp.num_ref_idx_l1_active_minus1 = in->num_ref_idx_l1_active_minus1;
+        sp.luma_log2_weight_denom = slices[i].luma_log2_weight_denom;
+        sp.chroma_log2_weight_denom = slices[i].chroma_log2_weight_denom;
+        sp.slice_qp_delta = slices[i].slice_qp_delta;
+        sp.disable_deblocking_filter_idc = slices[i].disable_deblocking_filter_idc;
+        sp.slice_alpha_c0_offset_div2 = slices[i].slice_alpha_c0_offset_div2;
+        sp.slice_beta_offset_div2 = slices[i].slice_beta_offset_div2;
+        for (int j = 0; j < 32; j++) {
+            init_va_pic_h264(&sp.RefPicList0[j]);
+            init_va_pic_h264(&sp.RefPicList1[j]);
+        }
+        if (in->has_ref && in->ref_surface < va->num_surfaces) {
+            sp.RefPicList0[0] = pp.ReferenceFrames[0];
+        }
+        st = p_vaCreateBuffer(va->dpy, va->ctx, VASliceParameterBufferType, sizeof(sp), 1, &sp, &bufs[nb]);
+        if (st != VA_STATUS_SUCCESS) break;
+        nb++;
+        st = p_vaCreateBuffer(va->dpy, va->ctx, VASliceDataBufferType, slices[i].size, 1, (void *)slices[i].data, &bufs[nb]);
+        if (st != VA_STATUS_SUCCESS) break;
+        nb++;
+    }
+
+    int rc = 0;
+    if (st != VA_STATUS_SUCCESS) {
+        rc = -2;
+    } else {
+        VAStatus st_begin = p_vaBeginPicture(va->dpy, va->ctx, va->surfaces[in->curr_surface]);
+        VAStatus st_render = VA_STATUS_SUCCESS;
+        if (st_begin == VA_STATUS_SUCCESS) {
+            st_render = p_vaRenderPicture(va->dpy, va->ctx, bufs, nb);
+        }
+        VAStatus st_end = p_vaEndPicture(va->dpy, va->ctx);
+        rc = (st_begin == VA_STATUS_SUCCESS && st_render == VA_STATUS_SUCCESS && st_end == VA_STATUS_SUCCESS) ? 0 : -3;
+    }
+    for (int i = 0; i < nb; i++) {
+        if (bufs[i] != VA_INVALID_ID) p_vaDestroyBuffer(va->dpy, bufs[i]);
+    }
+    return rc;
+}
+
 static void init_va_pic_hevc(VAPictureHEVC *p) {
     p->picture_id = VA_INVALID_SURFACE;
     p->pic_order_cnt = 0;
@@ -670,6 +814,115 @@ int rwp_va_decode_hevc(RwpVa *va, const RwpHevcInput *in, const uint8_t *nal, ui
         p_vaDestroyBuffer(va->dpy, bufs[i]);
     }
     return (st == VA_STATUS_SUCCESS && st_end == VA_STATUS_SUCCESS) ? 0 : -3;
+}
+
+int rwp_va_decode_hevc_slices(RwpVa *va, const RwpHevcInput *in, const RwpSliceBuf *slices, uint32_t count) {
+    if (!va || !in || !slices || count < 2 || count > RWP_MAX_SLICES || in->curr_surface >= va->num_surfaces) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (!slices[i].data || slices[i].size == 0) {
+            return -1;
+        }
+    }
+
+    VAPictureParameterBufferHEVC pp;
+    memset(&pp, 0, sizeof(pp));
+    pp.CurrPic.picture_id = va->surfaces[in->curr_surface];
+    pp.CurrPic.pic_order_cnt = in->curr_poc;
+    pp.CurrPic.flags = 0;
+    for (int i = 0; i < 15; i++) {
+        init_va_pic_hevc(&pp.ReferenceFrames[i]);
+    }
+    if (in->has_ref && in->ref_surface < va->num_surfaces) {
+        pp.ReferenceFrames[0].picture_id = va->surfaces[in->ref_surface];
+        pp.ReferenceFrames[0].pic_order_cnt = in->ref_poc;
+        pp.ReferenceFrames[0].flags = VA_PICTURE_HEVC_RPS_ST_CURR_BEFORE;
+    }
+    pp.pic_width_in_luma_samples = in->pic_width_in_luma_samples;
+    pp.pic_height_in_luma_samples = in->pic_height_in_luma_samples;
+    pp.pic_fields.bits.chroma_format_idc = in->chroma_format_idc;
+    pp.pic_fields.bits.amp_enabled_flag = (in->dw_coding_param_tool_flags >> 0) & 1;
+    pp.slice_parsing_fields.bits.sample_adaptive_offset_enabled_flag = (in->dw_coding_param_tool_flags >> 1) & 1;
+    pp.pic_fields.bits.pcm_enabled_flag = (in->dw_coding_param_tool_flags >> 2) & 1;
+    pp.pic_fields.bits.pcm_loop_filter_disabled_flag = (in->dw_coding_param_tool_flags >> 3) & 1;
+    pp.slice_parsing_fields.bits.long_term_ref_pics_present_flag = (in->dw_coding_param_tool_flags >> 4) & 1;
+    pp.slice_parsing_fields.bits.sps_temporal_mvp_enabled_flag = (in->dw_coding_param_tool_flags >> 5) & 1;
+    pp.pic_fields.bits.strong_intra_smoothing_enabled_flag = (in->dw_coding_param_tool_flags >> 6) & 1;
+    pp.slice_parsing_fields.bits.dependent_slice_segments_enabled_flag = (in->dw_coding_param_tool_flags >> 7) & 1;
+    pp.slice_parsing_fields.bits.output_flag_present_flag = (in->dw_coding_param_tool_flags >> 8) & 1;
+    pp.pic_fields.bits.sign_data_hiding_enabled_flag = (in->dw_coding_param_tool_flags >> 10) & 1;
+    pp.pic_fields.bits.constrained_intra_pred_flag = (in->dw_coding_param_tool_flags >> 11) & 1;
+    pp.pic_fields.bits.transform_skip_enabled_flag = (in->dw_coding_param_tool_flags >> 12) & 1;
+    pp.pic_fields.bits.cu_qp_delta_enabled_flag = (in->dw_coding_param_tool_flags >> 13) & 1;
+    pp.pic_fields.bits.weighted_pred_flag = (in->dw_coding_param_tool_flags >> 14) & 1;
+    pp.pic_fields.bits.weighted_bipred_flag = (in->dw_coding_param_tool_flags >> 15) & 1;
+    pp.pic_fields.bits.transquant_bypass_enabled_flag = (in->dw_coding_param_tool_flags >> 16) & 1;
+    pp.pic_fields.bits.tiles_enabled_flag = (in->dw_coding_param_tool_flags >> 17) & 1;
+    pp.pic_fields.bits.entropy_coding_sync_enabled_flag = (in->dw_coding_param_tool_flags >> 18) & 1;
+    pp.pic_fields.bits.pps_loop_filter_across_slices_enabled_flag = (in->dw_coding_param_tool_flags >> 19) & 1;
+    pp.pic_fields.bits.loop_filter_across_tiles_enabled_flag = (in->dw_coding_param_tool_flags >> 20) & 1;
+    pp.sps_max_dec_pic_buffering_minus1 = in->sps_max_dec_pic_buffering_minus1;
+    pp.log2_min_luma_coding_block_size_minus3 = in->log2_min_luma_coding_block_size_minus3;
+    pp.log2_diff_max_min_luma_coding_block_size = in->log2_diff_max_min_luma_coding_block_size;
+    pp.log2_min_transform_block_size_minus2 = in->log2_min_transform_block_size_minus2;
+    pp.log2_diff_max_min_transform_block_size = in->log2_diff_max_min_transform_block_size;
+    pp.max_transform_hierarchy_depth_inter = in->max_transform_hierarchy_depth_inter;
+    pp.max_transform_hierarchy_depth_intra = in->max_transform_hierarchy_depth_intra;
+    pp.num_short_term_ref_pic_sets = in->num_short_term_ref_pic_sets;
+    pp.num_long_term_ref_pic_sps = in->num_long_term_ref_pics_sps;
+    pp.num_ref_idx_l0_default_active_minus1 = in->num_ref_idx_l0_default_active_minus1;
+    pp.num_ref_idx_l1_default_active_minus1 = in->num_ref_idx_l1_default_active_minus1;
+    pp.init_qp_minus26 = in->init_qp_minus26;
+    pp.log2_parallel_merge_level_minus2 = in->log2_parallel_merge_level_minus2;
+    pp.diff_cu_qp_delta_depth = in->diff_cu_qp_delta_depth;
+    pp.pps_cb_qp_offset = in->pps_cb_qp_offset;
+    pp.pps_cr_qp_offset = in->pps_cr_qp_offset;
+    pp.pps_beta_offset_div2 = in->pps_beta_offset_div2;
+    pp.pps_tc_offset_div2 = in->pps_tc_offset_div2;
+    pp.num_tile_columns_minus1 = in->num_tile_columns_minus1;
+    pp.num_tile_rows_minus1 = in->num_tile_rows_minus1;
+    memcpy(pp.column_width_minus1, in->column_width_minus1, sizeof(pp.column_width_minus1));
+    memcpy(pp.row_height_minus1, in->row_height_minus1, sizeof(pp.row_height_minus1));
+
+    VABufferID bufs[1 + 2 * RWP_MAX_SLICES];
+    const int max_bufs = 1 + 2 * (int)RWP_MAX_SLICES;
+    for (int i = 0; i < max_bufs; i++) bufs[i] = VA_INVALID_ID;
+
+    int nb = 0;
+    VAStatus st = p_vaCreateBuffer(va->dpy, va->ctx, VAPictureParameterBufferType, sizeof(pp), 1, &pp, &bufs[nb]);
+    if (st == VA_STATUS_SUCCESS) nb++;
+    for (uint32_t i = 0; st == VA_STATUS_SUCCESS && i < count; i++) {
+        VASliceParameterBufferHEVC sp;
+        memset(&sp, 0, sizeof(sp));
+        sp.slice_data_size = slices[i].size;
+        sp.slice_data_offset = 0;
+        sp.slice_data_flag = VA_SLICE_DATA_FLAG_ALL;
+        sp.slice_data_byte_offset = 2; /* 2-byte HEVC NAL header */
+        st = p_vaCreateBuffer(va->dpy, va->ctx, VASliceParameterBufferType, sizeof(sp), 1, &sp, &bufs[nb]);
+        if (st != VA_STATUS_SUCCESS) break;
+        nb++;
+        st = p_vaCreateBuffer(va->dpy, va->ctx, VASliceDataBufferType, slices[i].size, 1, (void *)slices[i].data, &bufs[nb]);
+        if (st != VA_STATUS_SUCCESS) break;
+        nb++;
+    }
+
+    int rc = 0;
+    if (st != VA_STATUS_SUCCESS) {
+        rc = -2;
+    } else {
+        VAStatus st_begin = p_vaBeginPicture(va->dpy, va->ctx, va->surfaces[in->curr_surface]);
+        VAStatus st_render = VA_STATUS_SUCCESS;
+        if (st_begin == VA_STATUS_SUCCESS) {
+            st_render = p_vaRenderPicture(va->dpy, va->ctx, bufs, nb);
+        }
+        VAStatus st_end = p_vaEndPicture(va->dpy, va->ctx);
+        rc = (st_begin == VA_STATUS_SUCCESS && st_render == VA_STATUS_SUCCESS && st_end == VA_STATUS_SUCCESS) ? 0 : -3;
+    }
+    for (int i = 0; i < nb; i++) {
+        if (bufs[i] != VA_INVALID_ID) p_vaDestroyBuffer(va->dpy, bufs[i]);
+    }
+    return rc;
 }
 
 int rwp_va_export_dmabuf(RwpVa *va, uint8_t surface, RwpDmaBuf *out) {

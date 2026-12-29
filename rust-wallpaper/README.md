@@ -1,10 +1,10 @@
-# Sky Wallpaper
+﻿# Sky Wallpaper
 
 A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as your desktop background using the GPU video decoder, with memory usage far below other live-wallpaper apps — typically a few megabytes, not hundreds.
 
 ## Table of contents
 
-- [What's new in 1.2.4](#whats-new-in-124)
+- [What's new in 1.2.5](#whats-new-in-124)
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
 - [System requirements](#system-requirements)
@@ -17,7 +17,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [Status / roadmap](#status--roadmap)
 - [License](#license)
 
-## What's new in 1.2.4
+## What's new in 1.2.5
 
 - **Frame-exact pause/resume (zero frame drift):** the player now uses a deterministic integer (128-bit) playhead anchored to one QPC timestamp instead of accumulating timer deltas. Pausing freezes the exact frame on screen and resumes at the very next frame — never repeating the frozen frame, never skipping one, regardless of timer jitter or how long the pause lasts. All scheduling arithmetic uses rational frame periods (no floating-point drift, no `nearest` rounding), so a 23.976 / 24 / 30 / 60 / 120 / 240 FPS video stays locked to its timeline even after hours of playback. Playback on Linux uses the same playhead model with a monotonic clock.
 - **Instant pause (event-driven):** WinEvent hooks for exactly two events (`EVENT_SYSTEM_FOREGROUND`, `EVENT_SYSTEM_MINIMIZEEND`) plus `WM_POWERBROADCAST` trigger the pause check immediately (< 1 ms) instead of waiting for the 400 ms status poll; the poll remains only as a safety net.
@@ -34,7 +34,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - **Smoother switcher transitions:** cached GDI text masks (rendered only when selection changes), exact trapezoid scanline clipping per 3D card, dirty-row buffer clearing, stack-allocated slot sorting, center-first thumbnail loading, and avoiding redundant layered window updates.
 - **Global hotkeys & theme customization:** configure next/previous wallpaper hotkeys and customize Studio background and text colors in Settings.
 
-- **Linux support (VA-API + Wayland DMA-BUF multi-monitor + X11 fallback):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, full `rwp-studio` Linux build, minimal `rwp-player` Linux GPU backend (`linux_va.c` direct `libva` H.264/HEVC slice decode + `linux_wayland.rs` `zwlr_layer_shell_v1` + `wp_viewporter` cover-crop + multi-monitor `sync_all_monitors` + `zwp_linux_dmabuf_v1` zero-copy display + X11 VA-API `vaPutSurface` fallback, zero ffmpeg/mpv/GStreamer/OpenGL/Vulkan overhead), distro-aware H.264/H.265 setup script (`linux/install.sh`), and `SkyWallpaper-1.2.4-x86_64.AppImage` on the `v1.2.4` release (built on Ubuntu 22.04 / glibc 2.35, CI-verified; live GPU testing feedback welcome). See [`linux/README.md`](linux/README.md) for architecture details.
+- **Linux support (VA-API + Wayland DMA-BUF multi-monitor + X11 fallback):** XDG data paths and Unix Domain Socket IPC in `rwp-common`, one-shot `ffmpeg` conversion backend (`rwp-compiler::ffmpeg`) enabling `rwp-pack pack` on Linux with automatic H.265 → H.264 fallback, full `rwp-studio` Linux build, minimal `rwp-player` Linux GPU backend (`linux_va.c` direct `libva` H.264/HEVC slice decode + `linux_wayland.rs` `zwlr_layer_shell_v1` + `wp_viewporter` cover-crop + multi-monitor `sync_all_monitors` + `zwp_linux_dmabuf_v1` zero-copy display + X11 VA-API `vaPutSurface` fallback, zero ffmpeg/mpv/GStreamer/OpenGL/Vulkan overhead), distro-aware H.264/H.265 setup script (`linux/install.sh`), and `SkyWallpaper-1.2.5-x86_64.AppImage` on the `v1.2.5` release (built on Ubuntu 22.04 / glibc 2.35, CI-verified; live GPU testing feedback welcome). See [`linux/README.md`](linux/README.md) for architecture details.
 
 ## What's new in 1.2.2
 
@@ -87,14 +87,14 @@ Notes on that table:
 - A GPU with hardware video decode support (practically any GPU from the last decade qualifies; this is the same decoder Windows itself uses to play video).
 - No specific RAM/CPU minimums beyond what's needed to run Windows itself — the app's own footprint is a few megabytes.
 
-### Linux (`SkyWallpaper-1.2.4-x86_64.AppImage`)
+### Linux (`SkyWallpaper-1.2.5-x86_64.AppImage`)
 - `ffmpeg` (only used during one-time conversion, 0 MB background RAM), `libva` / VA-API GPU drivers, and either a Wayland compositor supporting `zwlr_layer_shell_v1` + `zwp_linux_dmabuf_v1` v3+ (with optional `wp_viewporter` for cover-crop scaling and multi-monitor sync) or an X11 session with VA-API (`vaPutSurface` fallback).
-- Download `SkyWallpaper-1.2.4-x86_64.AppImage` from the `v1.2.4` [Releases](../../releases) page, run `chmod +x SkyWallpaper-1.2.4-x86_64.AppImage && ./SkyWallpaper-1.2.4-x86_64.AppImage` (built on Ubuntu 22.04 / glibc 2.35, CI-verified; bundles the XKB libraries needed for X11 startup; live GPU feedback welcome).
+- Download `SkyWallpaper-1.2.5-x86_64.AppImage` from the `v1.2.5` [Releases](../../releases) page, run `chmod +x SkyWallpaper-1.2.5-x86_64.AppImage && ./SkyWallpaper-1.2.5-x86_64.AppImage` (built on Ubuntu 22.04 / glibc 2.35, CI-verified; bundles the XKB libraries needed for X11 startup; live GPU feedback welcome).
 - Run [`linux/install.sh`](linux/install.sh) (`--codecs`) to auto-detect your distro (`apt`, `pacman`, `dnf` with confirmation for RPM Fusion, or `zypper`) and verify H.264 / H.265 hardware decode profiles via `vainfo`. See [`linux/README.md`](linux/README.md).
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.4-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.5-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
@@ -145,7 +145,7 @@ The fallback has not yet been confirmed on the affected hardware. `%LOCALAPPDATA
 
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.4.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.5.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -162,7 +162,7 @@ This produces `rwp-studio.exe`, `rwp-player.exe`, and `rwp-switcher.exe` under `
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.4-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.5-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
@@ -185,7 +185,7 @@ Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
 
-**Shipped in 1.2.4:** frame-exact pause/resume with an integer rational playhead (zero drift, no repeated/skipped frame); event-driven pause via WinEvent hooks + power broadcast; friendly `0xC00D5212` codec message; Studio OpenGL init logging (`studio.log`) + error message box; self-healing autostart registry entry; Linux AppImage rebuilt on Ubuntu 22.04 (glibc 2.35) so it starts on older distributions, with the AppImage filename derived from the workspace version, bundled XKB libraries for X11 startup, and a CI check that no bundled binary or library requires glibc newer than 2.35.
+**Shipped in 1.2.5:** frame-exact pause/resume with an integer rational playhead (zero drift, no repeated/skipped frame); event-driven pause via WinEvent hooks + power broadcast; friendly `0xC00D5212` codec message; Studio OpenGL init logging (`studio.log`) + error message box; self-healing autostart registry entry; Linux AppImage rebuilt on Ubuntu 22.04 (glibc 2.35) so it starts on older distributions, with the AppImage filename derived from the workspace version, bundled XKB libraries for X11 startup, and a CI check that no bundled binary or library requires glibc newer than 2.35.
 
 **Shipped in 1.2.3:** 3D quick-switcher overlay (`rwp-switcher`) with global hotkeys (`Ctrl+Alt+Right` / `Ctrl+Alt+Left` by default); smoother carousel rendering (cached text masks, scanline trapezoid clipping, dirty-row clearing, center-first thumbnail loading); customizable Studio background and text colors.
 
@@ -223,3 +223,4 @@ Sky Wallpaper is built with these open-source libraries. Thanks to their authors
 - [window-vibrancy](https://github.com/tauri-apps/window-vibrancy) (MIT / Apache-2.0): window effects.
 - [Great Vibes](https://github.com/googlefonts/great-vibes) font (SIL Open Font License 1.1).
 - Default backdrop photo by Kalden Harz on [Pexels](https://www.pexels.com/).
+

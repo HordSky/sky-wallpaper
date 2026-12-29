@@ -229,6 +229,14 @@ fn sample(t: &[u32], a: f32, b: f32) -> u32 {
     mix(top, bot, fy)
 }
 
+/// Cửa sổ ảnh bìa được giữ lại quanh thẻ đang chọn (đủ cho 9 thẻ đang vẽ và lúc trượt).
+const CACHE_RADIUS: i64 = 6;
+
+fn in_window(i: usize, center: i64, n: i64, radius: i64) -> bool {
+    let d = (i as i64 - center).rem_euclid(n);
+    d <= radius || d >= n - radius
+}
+
 unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     DefWindowProcW(h, m, w, l)
 }
@@ -331,6 +339,9 @@ pub fn run(dir: i64) {
                 tex.insert(i, Some(t));
                 dirty = true;
             }
+            // Ảnh bìa nằm ngoài cửa sổ đang xem thì bỏ khỏi bộ nhớ (mỗi ảnh ~0,9 MB), tránh phình RAM khi lướt nhiều.
+            let center = target.rem_euclid(n);
+            tex.retain(|&i, _| in_window(i, center, n, CACHE_RADIUS));
 
             let now = Instant::now();
             let dt = now.duration_since(last).as_secs_f32().min(0.05);

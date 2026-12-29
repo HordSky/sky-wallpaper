@@ -1,4 +1,4 @@
-1 ICON "sky.ico"
+﻿1 ICON "sky.ico"
 1 VERSIONINFO
 FILEVERSION 1,2,3,0
 PRODUCTVERSION 1,2,3,0
@@ -8,9 +8,10 @@ FILETYPE 1
 BLOCK "StringFileInfo" { BLOCK "040904B0" {
 VALUE "FileDescription", "Sky Wallpaper Switcher"
 VALUE "ProductName", "Sky Wallpaper"
-VALUE "FileVersion", "1.2.4"
-VALUE "ProductVersion", "1.2.4"
+VALUE "FileVersion", "1.2.5"
+VALUE "ProductVersion", "1.2.5"
 VALUE "OriginalFilename", "rwp-switcher.exe"
 } }
 BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
 }
+

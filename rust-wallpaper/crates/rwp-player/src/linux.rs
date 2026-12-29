@@ -13,7 +13,7 @@ use crate::stream::{FrameParams, Stream, SURFACES};
 use rwp_common::v2::{self, Kind};
 use rwp_common::{paths, AppSettings, IpcCommand, IpcResponse, PauseReason, PlayerState, StatusInfo};
 use std::ffi::{c_char, c_void, CStr};
-use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -103,12 +103,53 @@ struct RwpHevcInput {
     ref_poc: i32,
 }
 
+/// Per-slice header fields for multi-slice H.264 frames (must match `RwpH264Slice` in linux_va.c).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RwpH264Slice {
+    data: *const u8,
+    size: u32,
+    first_mb_in_slice: u32,
+    slice_type: u8,
+    direct_spatial_mv_pred_flag: u8,
+    luma_log2_weight_denom: u8,
+    chroma_log2_weight_denom: u8,
+    slice_qp_delta: i8,
+    disable_deblocking_filter_idc: u8,
+    slice_alpha_c0_offset_div2: i8,
+    slice_beta_offset_div2: i8,
+    slice_data_bit_offset: u32,
+}
+
+/// Slice payload for multi-slice HEVC (must match `RwpSliceBuf` in linux_va.c).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RwpSliceBuf {
+    data: *const u8,
+    size: u32,
+}
+
+/// Must match `RWP_MAX_SLICES` in linux_va.c.
+const MAX_SLICES: usize = 256;
+
 extern "C" {
     fn rwp_va_open(coded_w: u32, coded_h: u32, is_hevc: i32, num_surfaces: u32) -> *mut c_void;
     fn rwp_va_open_x11(coded_w: u32, coded_h: u32, is_hevc: i32, num_surfaces: u32) -> *mut c_void;
     fn rwp_va_close(va: *mut c_void);
     fn rwp_va_decode_h264(va: *mut c_void, input: *const RwpH264Input, nal: *const u8, nal_len: u32) -> i32;
+    fn rwp_va_decode_h264_slices(
+        va: *mut c_void,
+        input: *const RwpH264Input,
+        slices: *const RwpH264Slice,
+        count: u32,
+    ) -> i32;
     fn rwp_va_decode_hevc(va: *mut c_void, input: *const RwpHevcInput, nal: *const u8, nal_len: u32) -> i32;
+    fn rwp_va_decode_hevc_slices(
+        va: *mut c_void,
+        input: *const RwpHevcInput,
+        slices: *const RwpSliceBuf,
+        count: u32,
+    ) -> i32;
     fn rwp_va_export_dmabuf(va: *mut c_void, surface: u8, out: *mut DmaBufFrame) -> i32;
     fn rwp_va_put_x11(va: *mut c_void, surface: u8, src_w: u32, src_h: u32) -> i32;
     fn rwp_va_last_error() -> *const c_char;
@@ -157,12 +198,12 @@ impl VaDecoder {
     }
 
     fn decode(&mut self, surface: u8, pp: FrameParams<'_>, slices: &[&[u8]]) -> Result<(), String> {
-        let nal = *slices.first().ok_or("frame has no slices")?;
+        let first = *slices.first().ok_or("frame has no slices")?;
         match pp {
             FrameParams::H264(dx) => {
                 let sps = self.h264_sps.as_ref().ok_or("missing H.264 SPS")?;
                 let pps = self.h264_pps.as_ref().ok_or("missing H.264 PPS")?;
-                let detail = rwp_h264::parse_slice_detail(nal, sps, pps)?;
+                let detail = rwp_h264::parse_slice_detail(first, sps, pps)?;
                 let bf = dx.bit_fields;
                 let has_ref = u8::from(dx.ref_frame_list[0] != 0xFF);
                 let input = RwpH264Input {
@@ -209,7 +250,34 @@ impl VaDecoder {
                     slice_beta_offset_div2: detail.slice_beta_offset_div2,
                     slice_data_bit_offset: detail.data_bit_offset,
                 };
-                let rc = unsafe { rwp_va_decode_h264(self.raw, &input, nal.as_ptr(), nal.len() as u32) };
+                let rc = if slices.len() == 1 {
+                    unsafe { rwp_va_decode_h264(self.raw, &input, first.as_ptr(), first.len() as u32) }
+                } else {
+                    if slices.len() > MAX_SLICES {
+                        return Err(format!("VA-API H.264: frame has too many slices ({})", slices.len()));
+                    }
+                    let mut params = Vec::with_capacity(slices.len());
+                    for &s in slices {
+                        let d = rwp_h264::parse_slice_detail(s, sps, pps)?;
+                        params.push(RwpH264Slice {
+                            data: s.as_ptr(),
+                            size: s.len() as u32,
+                            first_mb_in_slice: d.slice.first_mb,
+                            slice_type: d.slice.slice_type as u8,
+                            direct_spatial_mv_pred_flag: d.direct_spatial_mv_pred_flag,
+                            luma_log2_weight_denom: d.luma_log2_weight_denom,
+                            chroma_log2_weight_denom: d.chroma_log2_weight_denom,
+                            slice_qp_delta: d.slice_qp_delta,
+                            disable_deblocking_filter_idc: d.disable_deblocking_filter_idc,
+                            slice_alpha_c0_offset_div2: d.slice_alpha_c0_offset_div2,
+                            slice_beta_offset_div2: d.slice_beta_offset_div2,
+                            slice_data_bit_offset: d.data_bit_offset,
+                        });
+                    }
+                    unsafe {
+                        rwp_va_decode_h264_slices(self.raw, &input, params.as_ptr(), params.len() as u32)
+                    }
+                };
                 if rc != 0 {
                     return Err(format!("VA-API H.264 decode failed (code {rc})"));
                 }
@@ -252,7 +320,18 @@ impl VaDecoder {
                     curr_poc: dx.curr_pic_order_cnt_val,
                     ref_poc: dx.pic_order_cnt_val_list[0],
                 };
-                let rc = unsafe { rwp_va_decode_hevc(self.raw, &input, nal.as_ptr(), nal.len() as u32) };
+                let rc = if slices.len() == 1 {
+                    unsafe { rwp_va_decode_hevc(self.raw, &input, first.as_ptr(), first.len() as u32) }
+                } else {
+                    if slices.len() > MAX_SLICES {
+                        return Err(format!("VA-API HEVC: frame has too many slices ({})", slices.len()));
+                    }
+                    let bufs: Vec<RwpSliceBuf> = slices
+                        .iter()
+                        .map(|s| RwpSliceBuf { data: s.as_ptr(), size: s.len() as u32 })
+                        .collect();
+                    unsafe { rwp_va_decode_hevc_slices(self.raw, &input, bufs.as_ptr(), bufs.len() as u32) }
+                };
                 if rc != 0 {
                     return Err(format!("VA-API HEVC decode failed (code {rc})"));
                 }
@@ -461,8 +540,12 @@ impl Daemon {
             }
             return;
         }
-        let disp_w = stream.coded_w;
-        let disp_h = stream.coded_h;
+        // Display the visible (SPS-cropped) size, not the coded surface size: H.264 needs
+        // 16-pixel macroblock alignment (1080 -> 1088), so using coded_h would show the
+        // bottom padding rows and distort the aspect ratio. Windows crops the same way
+        // with SetSourceRect.
+        let disp_w = stream.width;
+        let disp_h = stream.height;
         let x11_mode = dec.x11_mode;
         let res = stream
             .advance_with(idx, &mut |surface, pp, slices| dec.decode(surface, pp, slices))
@@ -471,7 +554,7 @@ impl Daemon {
                     dec.put_x11(surface, disp_w, disp_h)?;
                 } else if let Some(wl) = self.wayland.as_mut() {
                     let frame = dec.export_dmabuf(surface)?;
-                    wl.present_dmabuf(&frame)?;
+                    wl.present_dmabuf(&frame, disp_w, disp_h)?;
                 }
                 stream.mark_shown(surface);
                 Ok(())
@@ -616,15 +699,22 @@ fn on_battery() -> bool {
     has_battery && !ac_online
 }
 
+/// How long to wait for a request line. Studio writes the command right after
+/// connecting, so this only bounds how long a silent local client can stall the
+/// single-threaded render loop.
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_millis(250);
+
 fn handle_client(stream: UnixStream, daemon: &mut Daemon) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let mut reader = BufReader::new(&stream);
-    let mut line = String::new();
-    let resp = match reader.read_line(&mut line) {
+    let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    // Bound the bytes read before a newline arrives (`Read::take`), so a client
+    // cannot make the daemon buffer an unbounded line.
+    let mut reader = BufReader::new((&stream).take(MAX_REQUEST as u64 + 1));
+    let mut line = Vec::new();
+    let resp = match reader.read_until(b'\n', &mut line) {
         Ok(0) | Err(_) => IpcResponse::Error { message: "empty request".into() },
         Ok(n) if n > MAX_REQUEST => IpcResponse::Error { message: "request too large".into() },
-        Ok(_) => match serde_json::from_str::<IpcCommand>(line.trim()) {
+        Ok(_) => match serde_json::from_slice::<IpcCommand>(&line) {
             Ok(cmd) => daemon.handle(cmd),
             Err(e) => IpcResponse::Error { message: format!("invalid command: {e}") },
         },

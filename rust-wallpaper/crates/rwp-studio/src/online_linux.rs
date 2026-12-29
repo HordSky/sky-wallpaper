@@ -329,8 +329,11 @@ struct SampleList {
 }
 
 pub fn samples() -> Result<Vec<Sample>, String> {
+    // Chưa duyệt video nào thì main chưa có samples.json: coi là danh sách trống
+    // (giống bản Windows).
     match json_get::<SampleList>(SAMPLES) {
         Ok(list) => Ok(list.samples),
+        Err(e) if e.contains("404") => Ok(Vec::new()),
         Err(e) => Err(e),
     }
 }

@@ -8,10 +8,10 @@ use crate::h264::{mp4_to_rwp2, H264Progress, H264Summary};
 use crate::hevc::mp4_to_rwp3;
 use crate::source::{fit_even_size, output_size_for};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(not(windows))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +176,7 @@ fn run_ffmpeg_once(
     h: u32,
     fps: u32,
     codec: GpuCodec,
+    cancel: &Arc<AtomicBool>,
 ) -> Result<(), CompileError> {
     let gop = (fps.max(1) * 2).to_string();
     let vf = format!("scale={w}:{h}:flags=lanczos,fps={fps}");
@@ -246,11 +247,37 @@ fn run_ffmpeg_once(
     ])
     .arg(tmp_mp4);
 
-    let out = cmd
-        .output()
+    // Ghi stderr ra tệp tạm thay vì pipe: vừa đọc được thông báo lỗi, vừa hủy được ffmpeg giữa chừng
+    // mà không sợ đầy pipe hay mất log.
+    let log = TempFile(tmp_mp4.with_extension("log"));
+    let err_file = std::fs::File::create(&log.0)
+        .map_err(|e| CompileError::Media(format!("ffmpeg log file: {e}")))?;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(err_file))
+        .spawn()
         .map_err(|e| CompileError::Media(format!("ffmpeg not found or failed to start: {e}")))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(CompileError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CompileError::Media(format!("ffmpeg wait failed: {e}")));
+            }
+        }
+    };
+    if !status.success() {
+        let err = std::fs::read_to_string(&log.0).unwrap_or_default();
         return Err(CompileError::Unsupported(format!(
             "ffmpeg {} encode failed: {}",
             codec.label(),
@@ -282,7 +309,7 @@ pub fn convert_video_gpu(
 
     let try_codec = |codec: GpuCodec, prog: &mut dyn FnMut(H264Progress)| -> Result<H264Summary, CompileError> {
         let tmp = TempFile(temp_mp4_path(output));
-        run_ffmpeg_once(input, &tmp.0, out_w, out_h, target_fps, codec)?;
+        run_ffmpeg_once(input, &tmp.0, out_w, out_h, target_fps, codec, cancel)?;
         if cancel.load(Ordering::Relaxed) {
             return Err(CompileError::Cancelled);
         }

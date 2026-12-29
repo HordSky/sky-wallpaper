@@ -76,7 +76,7 @@ fn request(verb: &str, url: &str, extra: &str, data: &[u8]) -> Result<Vec<u8>, S
             let mut location = vec![0u16; 4096];
             let mut bytes = (location.len() * 2) as u32;
             WinHttpQueryHeaders(req.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(location.as_mut_ptr() as *mut c_void), &mut bytes, std::ptr::null_mut()).map_err(err)?;
-            let next = String::from_utf16_lossy(&location[..bytes as usize / 2]);
+            let next = String::from_utf16_lossy(&location[..bytes as usize / 2]).trim_end_matches('\0').to_string();
             return http(&next, None);
         }
         if code != 200 && code != 201 {

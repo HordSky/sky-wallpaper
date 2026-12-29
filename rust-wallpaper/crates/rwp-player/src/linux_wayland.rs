@@ -331,7 +331,13 @@ impl WaylandPresenter {
         Ok(buf)
     }
 
-    pub fn present_dmabuf(&mut self, frame: &DmaBufFrame) -> Result<(), String> {
+    /// `src_w`/`src_h` are the visible video dimensions (after SPS cropping); the
+    /// exported DMA-BUF is `frame.width` x `frame.height` (coded size), so the
+    /// padding on the right/bottom must be cropped out by the viewport, exactly
+    /// like Windows' `SetSourceRect`.
+    pub fn present_dmabuf(&mut self, frame: &DmaBufFrame, src_w: u32, src_h: u32) -> Result<(), String> {
+        let vis_w = src_w.min(frame.width);
+        let vis_h = src_h.min(frame.height);
         for (idx, mon) in self.monitors.iter().enumerate() {
             let Some(cfg) = self.state.monitors.get(idx) else {
                 continue;
@@ -342,7 +348,7 @@ impl WaylandPresenter {
             let buf = self.create_dmabuf_buffer(frame)?;
             if let Some(vp) = &mon.viewport {
                 if cfg.width > 0 && cfg.height > 0 {
-                    let (sx, sy, sw, sh) = cover_crop(frame.width, frame.height, cfg.width, cfg.height);
+                    let (sx, sy, sw, sh) = cover_crop(vis_w, vis_h, cfg.width, cfg.height);
                     vp.set_source(sx, sy, sw, sh);
                     vp.set_destination(cfg.width as i32, cfg.height as i32);
                 }

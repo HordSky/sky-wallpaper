@@ -1,8 +1,8 @@
-# Chạy script này trong PowerShell, từ thư mục rust-wallpaper (nơi chứa file này).
+﻿# Chạy script này trong PowerShell, từ thư mục rust-wallpaper (nơi chứa file này).
 # Yêu cầu máy đã có: Rust (rustup + target x86_64-pc-windows-msvc, mặc định khi cài rustup trên Windows)
 #                    và NSIS (makensis) - tải tại https://nsis.sourceforge.io/Download rồi thêm vào PATH,
 #                    hoặc cài bằng: winget install NSIS.NSIS
-# Kết quả: .\SkyWallpaper-1.2.4-setup.exe
+# Kết quả: .\SkyWallpaper-1.2.5-setup.exe
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -29,7 +29,7 @@ cargo build --release -p rwp-studio -p rwp-player -p rwp-switcher
 if ($LASTEXITCODE -ne 0) { throw "cargo build loi, dung lai (khong dong goi ban cu)." }
 
 $bin = Join-Path $root "target\release"
-$out = Join-Path $root "SkyWallpaper-1.2.4-setup.exe"
+$out = Join-Path $root "SkyWallpaper-1.2.5-setup.exe"
 $icon = Join-Path $root "crates\rwp-studio\sky.ico"
 $nsi = Join-Path $root "installer\sky-wallpaper.nsi"
 
@@ -61,3 +61,4 @@ if ($LASTEXITCODE -ne 0) { throw "makensis loi, khong tao duoc bo cai." }
 
 Write-Host "== 3/3 Xong ==" -ForegroundColor Green
 Write-Host "File cai dat: $out"
+

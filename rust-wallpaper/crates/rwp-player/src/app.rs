@@ -1,4 +1,4 @@
-//! Trạng thái và vòng đời của daemon: Playing / Hard Pause / Manual Pause / Idle.
+﻿//! Trạng thái và vòng đời của daemon: Playing / Hard Pause / Manual Pause / Idle.
 
 use crate::cpu::call;
 use crate::desktop::{self, Target};
@@ -521,7 +521,7 @@ impl App {
         // Bắt đầu phát (chưa có bề mặt) luôn từ khung 0 tại thời điểm này: playhead có thể
         // đã trôi từ lúc nạp file (vd. đang HardPause vì Studio maximized / app fullscreen),
         // lấy frame_index(now) sẽ ra khung giữa video và buộc decoder giải mã bù hàng nghìn
-        // khung → màn hình đứng (lỗi "áp dụng nhưng không lên màn" của bản 1.2.4).
+        // khung → màn hình đứng (lỗi "áp dụng nhưng không lên màn" của bản 1.2.5).
         let now = qpc_now();
         self.playhead.reset(now);
         let idx = self.frame_index(now);
@@ -1043,3 +1043,4 @@ pub fn launch_studio() {
         log(&format!("Không mở được {}: {e}", studio.display()));
     }
 }
+
