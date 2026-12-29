@@ -622,9 +622,8 @@ impl StudioApp {
         self.busy = true;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        let settings = self.settings.clone();
         std::thread::spawn(move || {
-            let r = worker::delete_one(&path, &settings);
+            let r = worker::delete_one(&path);
             let _ = tx.send(UiMsg::Info(r));
             ctx.request_repaint();
         });
@@ -1703,7 +1702,6 @@ impl StudioApp {
             self.apply(p, &ctx);
         }
         if let Some(p) = to_delete {
-            let _ = std::fs::remove_file(p.with_extension("jpg"));
             let key = p.to_string_lossy().into_owned();
             self.thumbs.remove(&key);
             self.thumb_order.retain(|k| k != &key);

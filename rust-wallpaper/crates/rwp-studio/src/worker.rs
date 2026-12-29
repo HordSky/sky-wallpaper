@@ -253,17 +253,36 @@ pub fn remove_with_retry(path: &Path) -> Result<(), String> {
     Err(trf("Không xóa được {0}: {1}", &[path.display().to_string(), last]))
 }
 
-pub fn delete_one(path: &Path, settings: &AppSettings) -> Result<String, String> {
-    let is_current = settings.current_wallpaper.as_deref() == Some(&path.to_string_lossy());
-    if is_current {
+fn same_path(a: &Path, b: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let c = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = c.to_string_lossy();
+        #[cfg(windows)]
+        {
+            s.trim_start_matches(r"\\?\").to_lowercase()
+        }
+        #[cfg(not(windows))]
+        {
+            s.into_owned()
+        }
+    }
+    norm(a) == norm(b)
+}
+
+pub fn delete_one(path: &Path) -> Result<String, String> {
+    let mut disk = AppSettings::load();
+    let running = get_status().ok().and_then(|s| s.wallpaper);
+    let is_running = running.as_deref().is_some_and(|w| same_path(Path::new(w), path));
+    let is_saved = disk.current_wallpaper.as_deref().is_some_and(|w| same_path(Path::new(w), path));
+    if is_running || (running.is_none() && is_saved) {
         stop_and_unload()?;
     }
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     remove_with_retry(path)?;
-    if is_current {
-        let mut s = settings.clone();
-        s.current_wallpaper = None;
-        let _ = s.save();
+    let _ = std::fs::remove_file(path.with_extension("jpg"));
+    if is_saved || is_running {
+        disk.current_wallpaper = None;
+        let _ = disk.save();
     }
     Ok(trf("Đã xóa {0} (giải phóng {1})", &[file_label(path), fmt_bytes(size)]))
 }
@@ -350,5 +369,25 @@ pub fn fmt_bytes(b: u64) -> String {
         format!("{:.1} MB", f / MB)
     } else {
         format!("{:.0} KB", f / 1024.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_path_handles_identical_and_different_paths() {
+        let a = Path::new("foo/bar.rwp");
+        assert!(same_path(a, Path::new("foo/bar.rwp")));
+        assert!(!same_path(a, Path::new("foo/baz.rwp")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_path_ignores_case_and_verbatim_prefix_on_windows() {
+        let a = Path::new(r"\\?\C:\Cache\WallPaper.RWP");
+        let b = Path::new(r"C:\cache\wallpaper.rwp");
+        assert!(same_path(a, b));
     }
 }
