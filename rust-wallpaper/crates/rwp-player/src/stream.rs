@@ -73,11 +73,12 @@ impl Stream {
             }
             v => return Err(format!("Phiên bản .rwp {v} chưa được hỗ trợ")),
         };
-        let cap = h.max_frame_size as usize;
+        // Không giữ sẵn cả khung lớn nhất ngay khi mở tệp: `Reader::read_next` đã có nhánh
+        // resize nên vùng đệm chỉ lớn dần đúng tới kích thước khung thực tế được đọc.
         Ok(Stream {
             reader,
             session,
-            buf: Vec::with_capacity(cap),
+            buf: Vec::new(),
             shown: [0; 2],
             shown_len: 0,
             decoded: None,

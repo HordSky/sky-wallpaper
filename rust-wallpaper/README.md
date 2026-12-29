@@ -4,7 +4,7 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 
 ## Table of contents
 
-- [What's new in 1.2.5](#whats-new-in-124)
+- [What's new in 1.2.6](#whats-new-in-126)
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
 - [System requirements](#system-requirements)
@@ -16,6 +16,12 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [FAQ](#faq)
 - [Status / roadmap](#status--roadmap)
 - [License](#license)
+
+## What's new in 1.2.6
+
+- **Studio RAM fix for large libraries:** library thumbnails were uploaded as full-size 1600×900 textures and cached forever, so every added video permanently consumed GPU/RAM and memory kept climbing and jumping as the library grew. Thumbnails are now downscaled to at most 640×360, only the cards actually visible in the window are loaded, and the cache is a bounded LRU (24 thumbnails) whose evicted textures are freed immediately — deleting a video or the whole library releases its textures too. The selected-video backdrop is kept as a single separate full-resolution texture, and online sample thumbnails use their own cache.
+- **Lower player memory:** sequential read buffer reduced from 32 KB to 16 KB, the 4 KB `.rwp` header is read on the stack, IPC buffers are reused across requests, the executable path is cached once, and the frame buffer grows lazily to the actual frame size instead of reserving the largest frame up front (Windows and Linux).
+- **Version metadata:** updated `FileVersion` / `ProductVersion` (and numeric `FILEVERSION` / `PRODUCTVERSION`) for `rwp-studio.exe`, `rwp-player.exe`, and `rwp-switcher.exe` to 1.2.6.
 
 ## What's new in 1.2.5
 
@@ -87,14 +93,14 @@ Notes on that table:
 - A GPU with hardware video decode support (practically any GPU from the last decade qualifies; this is the same decoder Windows itself uses to play video).
 - No specific RAM/CPU minimums beyond what's needed to run Windows itself — the app's own footprint is a few megabytes.
 
-### Linux (`SkyWallpaper-1.2.5-x86_64.AppImage`)
+### Linux (`SkyWallpaper-1.2.6-x86_64.AppImage`)
 - `ffmpeg` (only used during one-time conversion, 0 MB background RAM), `libva` / VA-API GPU drivers, and either a Wayland compositor supporting `zwlr_layer_shell_v1` + `zwp_linux_dmabuf_v1` v3+ (with optional `wp_viewporter` for cover-crop scaling and multi-monitor sync) or an X11 session with VA-API (`vaPutSurface` fallback).
-- Download `SkyWallpaper-1.2.5-x86_64.AppImage` from the `v1.2.5` [Releases](../../releases) page, run `chmod +x SkyWallpaper-1.2.5-x86_64.AppImage && ./SkyWallpaper-1.2.5-x86_64.AppImage` (built on Ubuntu 22.04 / glibc 2.35, CI-verified; bundles the XKB libraries needed for X11 startup; live GPU feedback welcome).
+- Download `SkyWallpaper-1.2.6-x86_64.AppImage` from the `v1.2.6` [Releases](../../releases) page, run `chmod +x SkyWallpaper-1.2.6-x86_64.AppImage && ./SkyWallpaper-1.2.6-x86_64.AppImage` (built on Ubuntu 22.04 / glibc 2.35, CI-verified; bundles the XKB libraries needed for X11 startup; live GPU feedback welcome).
 - Run [`linux/install.sh`](linux/install.sh) (`--codecs`) to auto-detect your distro (`apt`, `pacman`, `dnf` with confirmation for RPM Fusion, or `zypper`) and verify H.264 / H.265 hardware decode profiles via `vainfo`. See [`linux/README.md`](linux/README.md).
 
 ## Installation
 
-1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.5-setup.exe`.
+1. Go to the [Releases](../../releases) page and download `SkyWallpaper-1.2.6-setup.exe`.
 2. Run the installer. It does **not** require administrator rights and installs under your own user profile.
 3. Launch **Sky Wallpaper** from the Start menu (or let the installer's finish screen launch it for you).
 4. Go to **Library → Add video...**, pick a video file from your PC.
@@ -145,7 +151,7 @@ The fallback has not yet been confirmed on the affected hardware. `%LOCALAPPDATA
 
 ## Building from source
 
-The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.5.zip` on the [Releases](../../releases) page) and directly in this repository.
+The source code is available both as a release asset (`sky-wallpaper-open-source-1.2.6.zip` on the [Releases](../../releases) page) and directly in this repository.
 
 Requirements:
 - [Rust](https://www.rust-lang.org/) (stable toolchain, 2021 edition), installed via `rustup`.
@@ -162,7 +168,7 @@ This produces `rwp-studio.exe`, `rwp-player.exe`, and `rwp-switcher.exe` under `
 ```powershell
 $bin  = (Resolve-Path "target\release").Path
 $icon = (Resolve-Path "crates\rwp-studio\sky.ico").Path
-$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.5-setup.exe"
+$out  = Join-Path (Get-Location) "SkyWallpaper-1.2.6-setup.exe"
 & "C:\Program Files (x86)\NSIS\makensis.exe" "-DBIN=$bin" "-DICON=$icon" "-DOUT=$out" installer\sky-wallpaper.nsi
 ```
 
@@ -184,6 +190,8 @@ See [How the low memory usage works](#how-the-low-memory-usage-works) above — 
 Yes, MIT licensed — see [Building from source](#building-from-source).
 
 ## Status / roadmap
+
+**Shipped in 1.2.6:** bounded LRU thumbnail cache in Studio with downscaled 640×360 thumbnails, visible-only loading and immediate texture cleanup on eviction/delete (fixes RAM climbing and jumping with large libraries); separate selected-video backdrop texture and online sample thumbnail cache; lower player memory (16 KB read buffer, stack header read, reused IPC buffers, cached executable path, lazy frame buffer); updated executable version metadata to 1.2.6.
 
 **Shipped in 1.2.5:** frame-exact pause/resume with an integer rational playhead (zero drift, no repeated/skipped frame); event-driven pause via WinEvent hooks + power broadcast; friendly `0xC00D5212` codec message; Studio OpenGL init logging (`studio.log`) + error message box; self-healing autostart registry entry; Linux AppImage rebuilt on Ubuntu 22.04 (glibc 2.35) so it starts on older distributions, with the AppImage filename derived from the workspace version, bundled XKB libraries for X11 startup, and a CI check that no bundled binary or library requires glibc newer than 2.35.
 

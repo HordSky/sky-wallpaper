@@ -2,7 +2,7 @@
 
 use std::io::Write;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
@@ -12,6 +12,18 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 pub fn wide_path(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain(Some(0)).collect()
+}
+
+/// Đường dẫn file thực thi, chỉ hỏi hệ thống một lần cho cả đời tiến trình.
+pub fn exe_path() -> Option<&'static Path> {
+    static EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().ok()).as_deref()
+}
+
+/// Chuỗi đường dẫn file thực thi (cache sẵn) cho phản hồi IPC GetStatus.
+pub fn exe_display() -> &'static str {
+    static EXE_TEXT: OnceLock<String> = OnceLock::new();
+    EXE_TEXT.get_or_init(|| exe_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 pub fn qpc_now() -> i64 {
@@ -47,14 +59,15 @@ const LOG_MAX: u64 = 256 * 1024;
 /// Ghi một dòng vào `%LOCALAPPDATA%\RustWallpaper\player.log`. Chỉ gọi ở các
 /// thời điểm hiếm (khởi động, đổi trạng thái, lỗi), không gọi mỗi khung hình.
 pub fn log(msg: &str) {
-    static INIT: OnceLock<()> = OnceLock::new();
-    let dir = rwp_common::paths::data_dir();
-    let path = dir.join("player.log");
-    INIT.get_or_init(|| {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    let path = PATH.get_or_init(|| {
+        let dir = rwp_common::paths::data_dir();
         let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("player.log");
         if std::fs::metadata(&path).map(|m| m.len() > LOG_MAX).unwrap_or(false) {
             let _ = std::fs::remove_file(&path);
         }
+        path
     });
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -62,10 +75,10 @@ pub fn log(msg: &str) {
         .unwrap_or(0);
     let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
     // Chế độ đo ghi đều đặn: chặn log phình vô hạn trong một lần chạy dài.
-    if std::fs::metadata(&path).map(|m| m.len() > LOG_MAX * 8).unwrap_or(false) {
-        let _ = std::fs::remove_file(&path);
+    if std::fs::metadata(path).map(|m| m.len() > LOG_MAX * 8).unwrap_or(false) {
+        let _ = std::fs::remove_file(path);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "[{h:02}:{m:02}:{s:02} UTC] {msg}");
     }
 }

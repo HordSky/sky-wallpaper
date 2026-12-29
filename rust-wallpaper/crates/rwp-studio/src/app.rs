@@ -93,7 +93,15 @@ pub struct StudioApp {
     logging_in: bool,
     samples: Option<Result<Vec<Sample>, String>>,
     downloading: bool,
+    /// Thumbnail thư viện (khóa theo đường dẫn .rwp), có giới hạn LRU.
     thumbs: std::collections::HashMap<String, egui::TextureHandle>,
+    /// Thứ tự dùng gần nhất của thumbnail thư viện (cũ nhất ở đầu).
+    thumb_order: Vec<String>,
+    /// Thumbnail video mẫu online (khóa theo URL ảnh), tách khỏi cache thư viện.
+    online_thumbs: std::collections::HashMap<String, egui::TextureHandle>,
+    /// Ảnh nền cỡ lớn của video đang chọn (chỉ giữ một texture).
+    hero_thumb: Option<egui::TextureHandle>,
+    hero_for: Option<PathBuf>,
     default_bg: Option<egui::TextureHandle>,
     /// Đang ghi phím tắt cho dòng nào: Some(0) = kế tiếp, Some(1) = trước đó.
     recording_hotkey: Option<u8>,
@@ -117,6 +125,14 @@ const SKY: Color32 = Color32::from_rgb(225, 225, 230);
 
 const FIELD: Color32 = Color32::from_rgb(8, 8, 9);
 const MUTED: Color32 = Color32::from_rgb(158, 158, 164);
+
+/// Giới hạn số thumbnail thư viện giữ trong bộ nhớ đệm (LRU). Mỗi thumbnail là
+/// một egui texture; không giới hạn thì thư viện lớn làm RAM dồn liên tục.
+const MAX_LIB_THUMBS: usize = 24;
+/// Kích thước tối đa của thumbnail thư viện khi nạp lên texture. Ảnh .jpg gốc
+/// thường 1600×900 (~5,8 MB RGBA); thu về 640×360 (~0,9 MB) tiết kiệm ~6 lần.
+const THUMB_MAX_W: u32 = 640;
+const THUMB_MAX_H: u32 = 360;
 
 /// Cửa sổ không có viền Windows nên tự bắt kéo cạnh để đổi cỡ.
 fn resize_edges(ui: &egui::Ui) {
@@ -434,6 +450,10 @@ impl StudioApp {
             samples: None,
             downloading: false,
             thumbs: Default::default(),
+            thumb_order: Vec::new(),
+            online_thumbs: Default::default(),
+            hero_thumb: None,
+            hero_for: None,
             default_bg: None,
             recording_hotkey: None,
             terms: None,
@@ -614,7 +634,12 @@ impl StudioApp {
         for e in &self.lib {
             let _ = std::fs::remove_file(e.path.with_extension("jpg"));
         }
+        // Bỏ hết texture thumbnail thư viện; TextureHandle::drop tự giải phóng texture trên GPU.
+        // Thumbnail video mẫu online (online_thumbs) không bị xóa theo.
         self.thumbs.clear();
+        self.thumb_order.clear();
+        self.hero_thumb = None;
+        self.hero_for = None;
         self.busy = true;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -706,7 +731,7 @@ impl StudioApp {
                         let img = img.to_rgba8();
                         let size = [img.width() as usize, img.height() as usize];
                         let tex = ctx.load_texture(url.clone(), egui::ColorImage::from_rgba_unmultiplied(size, &img), egui::TextureOptions::LINEAR);
-                        self.thumbs.insert(url, tex);
+                        self.online_thumbs.insert(url, tex);
                     }
                 }
                 UiMsg::Stats(mut stats) => {
@@ -1215,7 +1240,7 @@ impl StudioApp {
                         card(false).show(ui, |ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(inner_w);
-                                match self.thumbs.get(&s.thumb) {
+                                match self.online_thumbs.get(&s.thumb) {
                                     Some(t) => {
                                         ui.add(egui::Image::new(t).fit_to_exact_size(size).corner_radius(12.0));
                                     }
@@ -1339,7 +1364,22 @@ impl StudioApp {
                 self.default_bg = Some(ui.ctx().load_texture("default_bg", egui::ColorImage::from_rgba_unmultiplied(dim, &img), egui::TextureOptions::LINEAR));
             }
         }
-        let picked = self.selected_path(ui.ctx()).and_then(|p| self.thumbs.get(p.to_string_lossy().as_ref()).cloned());
+        // Ảnh nền lớn của video đang chọn: giữ một texture gốc riêng (sắc nét),
+        // chỉ nạp lại khi đổi lựa chọn; texture cũ tự được giải phóng khi thay.
+        let sel = self.selected_path(ui.ctx());
+        if self.hero_for != sel {
+            self.hero_thumb = sel.as_ref().and_then(|p| {
+                let img = image::open(p.with_extension("jpg")).ok()?.to_rgba8();
+                let dim = [img.width() as usize, img.height() as usize];
+                Some(ui.ctx().load_texture(
+                    format!("hero:{}", p.to_string_lossy()),
+                    egui::ColorImage::from_rgba_unmultiplied(dim, &img),
+                    egui::TextureOptions::LINEAR,
+                ))
+            });
+            self.hero_for = sel;
+        }
+        let picked = self.hero_thumb.clone();
         let Some(t) = picked.or_else(|| self.default_bg.clone()) else { return };
         let hero = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), (rect.height() * 0.72).min(480.0)));
         let r = t.resolution_vec2().x / t.resolution_vec2().y / (hero.width() / hero.height());
@@ -1375,6 +1415,43 @@ impl StudioApp {
         if self.lib.is_empty() {
             paint_start_title(ui, hero);
         }
+    }
+
+    /// Đánh dấu thumbnail vừa được dùng (đưa về cuối hàng LRU).
+    fn touch_lib_thumb(&mut self, key: &str) {
+        if let Some(pos) = self.thumb_order.iter().position(|k| k == key) {
+            let k = self.thumb_order.remove(pos);
+            self.thumb_order.push(k);
+        }
+    }
+
+    /// Nạp thumbnail thư viện (đã thu nhỏ) và giữ hạn `MAX_LIB_THUMBS` bằng LRU.
+    /// `keep` là các khóa đang hiển thị: không bị đẩy ra, và nếu vùng nhìn thấy
+    /// nhiều hơn giới hạn thì cache tạm vượt hạn thay vì nạp lại liên tục.
+    /// Trả về `true` nếu vừa nạp texture mới.
+    fn load_lib_thumb(&mut self, key: &str, path: &std::path::Path, ctx: &egui::Context, keep: &[String]) -> bool {
+        if self.thumbs.contains_key(key) {
+            self.touch_lib_thumb(key);
+            return false;
+        }
+        let Ok(img) = image::open(path.with_extension("jpg")) else { return false };
+        let img = if img.width() > THUMB_MAX_W || img.height() > THUMB_MAX_H {
+            img.thumbnail(THUMB_MAX_W, THUMB_MAX_H)
+        } else {
+            img
+        };
+        let img = img.to_rgba8();
+        let dim = [img.width() as usize, img.height() as usize];
+        let tex = ctx.load_texture(key.to_owned(), egui::ColorImage::from_rgba_unmultiplied(dim, &img), egui::TextureOptions::LINEAR);
+        self.thumbs.insert(key.to_owned(), tex);
+        self.thumb_order.push(key.to_owned());
+        while self.thumb_order.len() > MAX_LIB_THUMBS {
+            let Some(pos) = self.thumb_order.iter().position(|k| !keep.iter().any(|v| v == k)) else { break };
+            let old = self.thumb_order.remove(pos);
+            // Bỏ handle cuối cùng → TextureHandle::drop tự free texture trên GPU.
+            self.thumbs.remove(&old);
+        }
+        true
     }
 
     fn ui_library(&mut self, ui: &mut egui::Ui) {
@@ -1445,6 +1522,10 @@ impl StudioApp {
         let mut to_apply: Option<PathBuf> = None;
         let mut to_delete: Option<PathBuf> = None;
         let mut to_unapply = false;
+        // Thumbnail đang nằm trong vùng nhìn thấy (dải ảnh nhỏ + lưới thư viện).
+        // Chỉ nạp những cái này sau khi bố cục xong, không nạp cả thư viện mỗi khung hình.
+        let mut visible_thumbs: Vec<String> = Vec::new();
+        let mut missing_thumbs: Vec<(String, PathBuf)> = Vec::new();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             // Chiều cao một thẻ, để co bố cục sao cho cửa sổ nhỏ không phải cuộn.
@@ -1501,9 +1582,16 @@ impl StudioApp {
                 // Cửa sổ thấp thì ẩn dải ảnh nhỏ (lưới bên dưới đã có đủ).
                 if view_h >= 470.0 { egui::ScrollArea::horizontal().id_salt("strip").show(ui, |ui| ui.horizontal(|ui| {
                     for x in &self.lib {
+                        let key = x.path.to_string_lossy().into_owned();
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(104.0, 60.0), egui::Sense::click());
                         ui.painter().rect_filled(r, 10.0, SURFACE);
-                        if let Some(t) = self.thumbs.get(x.path.to_string_lossy().as_ref()) {
+                        if ui.is_rect_visible(r) {
+                            visible_thumbs.push(key.clone());
+                            if !self.thumbs.contains_key(&key) && !missing_thumbs.iter().any(|(k, _)| k == &key) {
+                                missing_thumbs.push((key.clone(), x.path.clone()));
+                            }
+                        }
+                        if let Some(t) = self.thumbs.get(&key) {
                             egui::Image::new(t).corner_radius(10.0).paint_at(ui, r);
                         }
                         if x.path == e.path {
@@ -1524,15 +1612,13 @@ impl StudioApp {
             ui.horizontal_wrapped(|ui| {
                 for e in &self.lib {
                     let key = e.path.to_string_lossy().into_owned();
-                    if !self.thumbs.contains_key(&key) {
-                        if let Ok(img) = image::open(e.path.with_extension("jpg")) {
-                            let img = img.to_rgba8();
-                            let dim = [img.width() as usize, img.height() as usize];
-                            let tex = ui.ctx().load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied(dim, &img), egui::TextureOptions::LINEAR);
-                            self.thumbs.insert(key.clone(), tex);
+                    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                    if ui.is_rect_visible(rect) {
+                        visible_thumbs.push(key.clone());
+                        if !self.thumbs.contains_key(&key) && !missing_thumbs.iter().any(|(k, _)| k == &key) {
+                            missing_thumbs.push((key.clone(), e.path.clone()));
                         }
                     }
-                    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
                     let is_loaded = current.as_deref() == Some(key.as_str());
                     let is_current = is_loaded && player_state != Some(PlayerState::Idle);
                     let can_apply = e.header.is_ok() && !is_current && !self.busy;
@@ -1598,12 +1684,33 @@ impl StudioApp {
             });
         });
 
+        // Cập nhật LRU và chỉ nạp thumbnail còn thiếu cho những thẻ vừa hiển thị.
+        for key in &visible_thumbs {
+            self.touch_lib_thumb(key);
+        }
+        let mut loaded_thumb = false;
+        for (key, path) in &missing_thumbs {
+            if self.load_lib_thumb(key, path, &ctx, &visible_thumbs) {
+                loaded_thumb = true;
+            }
+        }
+        if loaded_thumb {
+            // Ảnh vừa nạp sẽ được vẽ ở khung kế tiếp.
+            ctx.request_repaint();
+        }
+
         if let Some(p) = to_apply {
             self.apply(p, &ctx);
         }
         if let Some(p) = to_delete {
             let _ = std::fs::remove_file(p.with_extension("jpg"));
-            self.thumbs.remove(p.to_string_lossy().as_ref());
+            let key = p.to_string_lossy().into_owned();
+            self.thumbs.remove(&key);
+            self.thumb_order.retain(|k| k != &key);
+            if self.hero_for.as_deref() == Some(p.as_path()) {
+                self.hero_thumb = None;
+                self.hero_for = None;
+            }
             self.delete_one(p, &ctx);
         }
         if to_unapply {

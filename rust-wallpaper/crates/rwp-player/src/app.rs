@@ -983,7 +983,7 @@ impl App {
                 frame_count: self.info.map(|i| i.frame_count).unwrap_or(0),
                 codec: self.info.map(|i| i.codec.to_string()).unwrap_or_default(),
                 error: self.last_error.clone().unwrap_or_default(),
-                exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+                exe: crate::util::exe_display().to_owned(),
             }),
             IpcCommand::Shutdown => {
                 self.quit = true;
@@ -1019,7 +1019,7 @@ fn open_switcher(dir: i32) -> bool {
             log("Overlay đổi nền chạy quá lâu: đã đóng cưỡng bức");
         }
     }
-    let Ok(exe) = std::env::current_exe() else { return false };
+    let Some(exe) = crate::util::exe_path() else { return false };
     let studio = exe.with_file_name("rwp-switcher.exe");
     match std::process::Command::new(&studio).arg(dir.to_string()).spawn() {
         Ok(c) => {
@@ -1037,7 +1037,7 @@ fn open_switcher(dir: i32) -> bool {
 }
 
 pub fn launch_studio() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(exe) = crate::util::exe_path() else { return };
     let studio = exe.with_file_name("rwp-studio.exe");
     if let Err(e) = std::process::Command::new(&studio).spawn() {
         log(&format!("Không mở được {}: {e}", studio.display()));

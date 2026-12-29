@@ -47,8 +47,8 @@ fn create_instance() -> Option<HANDLE> {
     }
 }
 
-fn read_line(h: HANDLE) -> Option<Vec<u8>> {
-    let mut data: Vec<u8> = Vec::with_capacity(512);
+fn read_line(h: HANDLE, data: &mut Vec<u8>) -> bool {
+    data.clear();
     let mut chunk = [0u8; 1024];
     loop {
         let mut n = 0u32;
@@ -61,11 +61,7 @@ fn read_line(h: HANDLE) -> Option<Vec<u8>> {
             break;
         }
     }
-    if data.is_empty() {
-        None
-    } else {
-        Some(data)
-    }
+    !data.is_empty()
 }
 
 fn write_all(h: HANDLE, bytes: &[u8]) {
@@ -79,10 +75,11 @@ fn write_all(h: HANDLE, bytes: &[u8]) {
     }
 }
 
-fn handle_client(h: HANDLE, main_hwnd: isize) {
-    let response = match read_line(h) {
-        None => IpcResponse::Error { message: "yêu cầu rỗng".into() },
-        Some(raw) => match serde_json::from_slice::<IpcCommand>(raw.split(|&b| b == b'\n').next().unwrap_or(&raw)) {
+fn handle_client(h: HANDLE, main_hwnd: isize, raw: &mut Vec<u8>, line: &mut Vec<u8>) {
+    let response = if !read_line(h, raw) {
+        IpcResponse::Error { message: "yêu cầu rỗng".into() }
+    } else {
+        match serde_json::from_slice::<IpcCommand>(raw.split(|&b| b == b'\n').next().unwrap_or(raw)) {
             Err(e) => IpcResponse::Error { message: format!("lệnh không hợp lệ: {e}") },
             Ok(cmd) => {
                 let (tx, rx) = channel();
@@ -99,11 +96,15 @@ fn handle_client(h: HANDLE, main_hwnd: isize) {
                 rx.recv_timeout(Duration::from_secs(15))
                     .unwrap_or(IpcResponse::Error { message: "luồng chính không phản hồi".into() })
             }
-        },
+        }
     };
-    let mut line = serde_json::to_vec(&response).unwrap_or_else(|_| b"\"Ok\"".to_vec());
+    line.clear();
+    if serde_json::to_writer(&mut *line, &response).is_err() {
+        line.clear();
+        line.extend_from_slice(b"\"Ok\"");
+    }
     line.push(b'\n');
-    write_all(h, &line);
+    write_all(h, line);
     unsafe {
         let _ = FlushFileBuffers(h); // đợi client đọc hết trước khi ngắt
         let _ = DisconnectNamedPipe(h);
@@ -117,13 +118,15 @@ fn run(main_hwnd: isize) {
             None => std::thread::sleep(Duration::from_millis(500)),
         }
     };
+    let mut raw = Vec::with_capacity(512);
+    let mut line = Vec::with_capacity(512);
     loop {
         let connected = unsafe { ConnectNamedPipe(cur, None) };
         let ok = connected.is_ok() || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
         // Luôn giữ sẵn một instance đang lắng nghe để client không thấy "pipe không tồn tại".
         let next = create_instance();
         if ok {
-            handle_client(cur, main_hwnd);
+            handle_client(cur, main_hwnd, &mut raw, &mut line);
         }
         unsafe {
             let _ = CloseHandle(cur);

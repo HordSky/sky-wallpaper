@@ -42,7 +42,7 @@ pub const VERSION_V3: u32 = 3;
 pub const HEADER_SIZE_V2: usize = 4096;
 pub const ENTRY_SIZE: usize = 16;
 /// Bộ đệm đọc tuần tự nhỏ để tiết kiệm RAM cho `rwp-player` (Windows đã có cache file ở kernel).
-pub const READ_BUFFER: usize = 32 * 1024;
+pub const READ_BUFFER: usize = 16 * 1024;
 /// Bộ đệm ghi lớn hơn để chuyển đổi video nhanh.
 pub const WRITE_BUFFER: usize = 512 * 1024;
 pub const MAX_PARAM_SET: usize = 1024;
@@ -88,7 +88,7 @@ pub fn detect(path: &Path) -> Result<Kind, V2Error> {
 pub fn read_header(path: &Path) -> Result<HeaderV2, V2Error> {
     let mut f = File::open(path)?;
     let actual = f.metadata()?.len();
-    let mut hb = vec![0u8; HEADER_SIZE_V2];
+    let mut hb = [0u8; HEADER_SIZE_V2];
     f.read_exact(&mut hb).map_err(|_| V2Error::TooShort)?;
     let h = HeaderV2::decode(&hb)?;
     if actual < h.file_size() {
@@ -536,7 +536,7 @@ impl Reader {
     pub fn open(path: &Path) -> Result<Self, V2Error> {
         let mut f = File::open(path)?;
         let actual = f.metadata()?.len();
-        let mut hb = vec![0u8; HEADER_SIZE_V2];
+        let mut hb = [0u8; HEADER_SIZE_V2];
         f.read_exact(&mut hb).map_err(|_| V2Error::TooShort)?;
         let header = HeaderV2::decode(&hb)?;
         let expected = header.file_size();

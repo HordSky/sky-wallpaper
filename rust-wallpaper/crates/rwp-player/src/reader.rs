@@ -92,8 +92,8 @@ impl FrameReader {
         }
         let mut guard = Guard(handle, true);
 
-        // Đọc header (4096 byte, căn lề 4096) bằng một trang tạm.
-        let mut page = Box::new(Page([0u8; HEADER_SIZE]));
+        // Đọc header (4096 byte, căn lề 4096) bằng một trang tạm trên stack.
+        let mut page = Page([0u8; HEADER_SIZE]);
         let mut read = 0u32;
         unsafe {
             ReadFile(handle, Some(&mut page.0[..]), Some(&mut read), None)
@@ -103,7 +103,6 @@ impl FrameReader {
             return Err("Tệp .rwp quá ngắn".into());
         }
         let header = RwpHeader::decode(&page.0).map_err(|e| e.to_string())?;
-        drop(page);
 
         let mut size = 0i64;
         unsafe { GetFileSizeEx(handle, &mut size) }.map_err(|e| format!("GetFileSizeEx: {e}"))?;

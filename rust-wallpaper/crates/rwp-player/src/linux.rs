@@ -649,9 +649,7 @@ impl Daemon {
                     frame: self.last_frame.unwrap_or(0),
                     frame_count,
                     codec,
-                    exe: std::env::current_exe()
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
+                    exe: exe_display().to_owned(),
                     error: self.last_error.clone(),
                 })
             }
@@ -661,6 +659,15 @@ impl Daemon {
             }
         }
     }
+}
+
+fn exe_display() -> &'static str {
+    static EXE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    EXE.get_or_init(|| {
+        std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
 }
 
 fn rss_bytes() -> u64 {
