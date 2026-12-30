@@ -251,4 +251,31 @@ mod tests {
         assert_eq!(skipped_frames(98, 1, 100, 1), 2); // vòng lặp + bỏ 99, 0
         assert_eq!(skipped_frames(0, 0, 0, 1), 0);
     }
+
+    #[test]
+    fn changing_play_fps_mid_playback_keeps_monotonic_timeline() {
+        let file_fps = 120u32;
+        let fc = 100_000u32;
+        let ph = Playhead::new(0);
+        let mut t = 0i64;
+        let mut idx = 0u32;
+        for _ in 0..50 {
+            t = ph.next_tick(t, F, file_fps, 60);
+            idx = ph.frame_index(t, F, file_fps, fc);
+        }
+        assert_eq!(idx, 100);
+
+        // Đổi play_fps sang 30 rồi 120 mà không reanchor: khe kế tiếp luôn tiến lên,
+        // chỉ số khung tiếp tục tăng từ 100 và không bao giờ nhảy lùi về 0.
+        let mut prev_t = t;
+        let mut prev_idx = idx;
+        for play_fps in [30u32, 30, 120, 120] {
+            let next_t = ph.next_tick(prev_t, F, file_fps, play_fps);
+            assert!(next_t > prev_t, "next_tick phải tăng nghiêm ngặt khi đổi play_fps={play_fps}");
+            let next_idx = ph.frame_index(next_t, F, file_fps, fc);
+            assert!(next_idx > prev_idx, "frame_index không được nhảy lùi: {prev_idx} -> {next_idx}");
+            prev_t = next_t;
+            prev_idx = next_idx;
+        }
+    }
 }

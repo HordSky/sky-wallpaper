@@ -177,13 +177,8 @@ fn encode(
             _ => fit_even_size(sw, sh, 4096),
         };
 
-        let native_rate = native.GetUINT64(&MF_MT_FRAME_RATE).map_err(media)?;
-        let (rn, rd) = split_u64(native_rate);
-        let native_fps = if rd == 0 { 30.0 } else { f64::from(rn) / f64::from(rd) };
-        let native_fps = if native_fps.is_finite() && native_fps >= 1.0 { native_fps } else { 30.0 };
-        let target = (native_fps.round() as u32).clamp(1, opts.max_fps.clamp(1, 240));
-        let decimate = native_fps > f64::from(target) * 1.02;
-        let rate = if decimate { pair(target, 1) } else { native_rate };
+        let (rate, target, decimate) =
+            resolve_frame_rate(native.GetUINT64(&MF_MT_FRAME_RATE).ok(), opts.max_fps);
         let step = 1e7 / f64::from(target);
         let duration = reader
             .GetPresentationAttribute(MEDIASOURCE, &MF_PD_DURATION)
@@ -255,9 +250,13 @@ fn encode(
             reader
                 .ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut ts), Some(&mut sample))
                 .map_err(media)?;
+            if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+                return Err(CompileError::Media("Source Reader báo lỗi khi đọc video".into()));
+            }
             if let Some(s) = sample {
                 let base = *first.get_or_insert(ts);
-                let rel = (ts - base) as f64;
+                let rel_100ns = (ts - base).max(0);
+                let rel = rel_100ns as f64;
                 let keep = !decimate || rel >= next_out;
                 if keep {
                     if decimate {
@@ -266,7 +265,7 @@ fn encode(
                         s.SetSampleDuration(step as i64).map_err(media)?;
                         next_out += step;
                     } else {
-                        s.SetSampleTime(ts - base).map_err(media)?;
+                        s.SetSampleTime(rel_100ns).map_err(media)?;
                     }
                     writer.WriteSample(stream, &s).map_err(media)?;
                     written += 1;
@@ -420,4 +419,42 @@ pub fn convert_video_h264(
 ) -> Result<H264Summary, CompileError> {
     let opts = VideoEncodeOptions { max_fps, codec: Some(GpuCodec::H264), ..Default::default() };
     convert_video_gpu(input, output, &opts, cancel, on_progress).map(|r| r.summary)
+}
+
+/// Chọn `(MF_MT_FRAME_RATE, target_fps, decimate)` hợp lệ; fallback về `30/1` khi thiếu/sai.
+fn resolve_frame_rate(raw: Option<u64>, max_fps: u32) -> (u64, u32, bool) {
+    let (native_rate, native_fps) = match raw {
+        Some(r) => {
+            let (rn, rd) = split_u64(r);
+            let fps = if rn == 0 || rd == 0 { 0.0 } else { f64::from(rn) / f64::from(rd) };
+            if fps.is_finite() && fps >= 1.0 {
+                (r, fps)
+            } else {
+                (pair(30, 1), 30.0)
+            }
+        }
+        None => (pair(30, 1), 30.0),
+    };
+    let target = (native_fps.round() as u32).clamp(1, max_fps.clamp(1, 240));
+    let decimate = native_fps > f64::from(target) * 1.02;
+    let rate = if decimate { pair(target, 1) } else { native_rate };
+    (rate, target, decimate)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_frame_rate_falls_back_on_missing_or_invalid() {
+        for raw in [None, Some(pair(0, 0)), Some(pair(0, 1)), Some(pair(1, 2))] {
+            assert_eq!(resolve_frame_rate(raw, 60), (pair(30, 1), 30, false));
+        }
+    }
+
+    #[test]
+    fn resolve_frame_rate_preserves_ntsc_and_decimates_high_fps() {
+        assert_eq!(resolve_frame_rate(Some(pair(30000, 1001)), 60), (pair(30000, 1001), 30, false));
+        assert_eq!(resolve_frame_rate(Some(pair(60, 1)), 30), (pair(30, 1), 30, true));
+    }
 }
