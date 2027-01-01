@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "femme-soule-midnight-bar-3840x2160",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/8693a82c.mp4",
+      "sha256": "e0615272b8cb3c2a908d87867d0275ab3ddc8708d71c757f3d1bb31694c24ae1",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "EitherMine",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/8693a82c.jpg"
+    },
+    {
       "name": "hiyuki-moonlit-blade-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/10d3d2b1.mp4",
       "sha256": "3b75e72ef95246bec0f4209dc1a409f12d03ffbc8e39c591ed32b8abde8839ab",
