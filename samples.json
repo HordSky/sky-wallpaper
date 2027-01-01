@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "grimm_wallpaper_v2",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/45a4f774.mp4",
+      "sha256": "77e570fceb6d108e039980f70ad7fccfd51ace71a1c77ad926dd595abfe45363",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "uchidohayato-ai",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/45a4f774.jpg"
+    },
+    {
       "name": "blue-sky-memories-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f70383f7.mp4",
       "sha256": "18e29cf04998963594de187956c4bd6639f0ecb4a67b563d24feae82a41a17f8",
