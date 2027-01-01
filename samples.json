@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "sunbringer-dragon-queen-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/a83af83f.mp4",
+      "sha256": "adc4677ff8b4f992e6230b653a284893b1d48c95b94e354c6ffee2351bc8f661",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "nhatcreeper",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/a83af83f.jpg"
+    },
+    {
       "name": "drunken-goddess-neon-bar-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/6d090d20.mp4",
       "sha256": "f592ea279b8ab1c4b726c9ce8e51cb921e1116ba7f9de8510a3d4ce533fe37b0",
