@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "blue-sky-memories-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f70383f7.mp4",
+      "sha256": "18e29cf04998963594de187956c4bd6639f0ecb4a67b563d24feae82a41a17f8",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "longkaka-a",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/f70383f7.jpg"
+    },
+    {
       "name": "ellen-joe-curtains-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/c0355480.mp4",
       "sha256": "83b5625777a278383b5246d01ef44aab7f1ffe6c273e41a03c3b68152f93c2e4",
