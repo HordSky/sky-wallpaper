@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "ellen-joe-curtains-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/c0355480.mp4",
+      "sha256": "83b5625777a278383b5246d01ef44aab7f1ffe6c273e41a03c3b68152f93c2e4",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "longkaka-a",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/c0355480.jpg"
+    },
+    {
       "name": "femme-soule-drunken-goddess-3840x2160",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/1c7f250c.mp4",
       "sha256": "9c9b4be66a6ad1f7cd2f5989452b639003d093c7416e4f39794fd3c29b7d7d00",
