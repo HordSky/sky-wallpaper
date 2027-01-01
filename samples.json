@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "femme-soule-drunken-goddess-3840x2160",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/1c7f250c.mp4",
+      "sha256": "9c9b4be66a6ad1f7cd2f5989452b639003d093c7416e4f39794fd3c29b7d7d00",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "EitherMine",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/1c7f250c.jpg"
+    },
+    {
       "name": "sunbringer-dragon-queen-1920x1080",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/a83af83f.mp4",
       "sha256": "adc4677ff8b4f992e6230b653a284893b1d48c95b94e354c6ffee2351bc8f661",
