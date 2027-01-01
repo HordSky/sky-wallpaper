@@ -1,6 +1,14 @@
 {
   "samples": [
     {
+      "name": "drunken-goddess-neon-bar-1920x1080",
+      "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/6d090d20.mp4",
+      "sha256": "f592ea279b8ab1c4b726c9ce8e51cb921e1116ba7f9de8510a3d4ce533fe37b0",
+      "license": "Người đăng chịu trách nhiệm",
+      "author": "longkaka-a",
+      "thumb": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/6d090d20.jpg"
+    },
+    {
       "name": "femme-soule-midnight-bar-3840x2160",
       "url": "https://github.com/HordSky/sky-wallpaper/releases/download/samples/8693a82c.mp4",
       "sha256": "e0615272b8cb3c2a908d87867d0275ab3ddc8708d71c757f3d1bb31694c24ae1",
