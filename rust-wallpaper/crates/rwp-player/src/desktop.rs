@@ -220,6 +220,15 @@ pub fn create_window(width: i32, height: i32) -> Result<HWND, String> {
     }
 }
 
+/// Tính tọa độ client cho cửa sổ con phủ kín `rect` (tọa độ màn hình)
+/// bên trong cửa sổ cha có cờ `WS_EX_LAYOUTRTL` (trục X tính từ mép phải).
+fn client_pos_rtl(rect: RECT, parent_rect: RECT) -> POINT {
+    POINT {
+        x: parent_rect.right - rect.right,
+        y: rect.top - parent_rect.top,
+    }
+}
+
 /// Đặt `hwnd` làm con của `target.parent`, phủ kín `rect` (tọa độ màn hình).
 pub fn attach(hwnd: HWND, target: &Target, rect: RECT) -> Result<(), String> {
     unsafe {
@@ -234,16 +243,14 @@ pub fn attach(hwnd: HWND, target: &Target, rect: RECT) -> Result<(), String> {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
 
         let parent_ex = GetWindowLongPtrW(target.parent, GWL_EXSTYLE) as u32;
+        let parent_rtl = (parent_ex & WS_EX_LAYOUTRTL.0) != 0;
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
         let mut pt = POINT { x: rect.left, y: rect.top };
-        if (parent_ex & WS_EX_LAYOUTRTL.0) != 0 {
+        if parent_rtl {
             let mut pr = RECT::default();
-            if GetWindowRect(target.parent, &mut pr).is_ok() {
-                pt.x = pr.right - rect.right;
-                pt.y = rect.top - pr.top;
-            } else {
-                let _ = ScreenToClient(target.parent, &mut pt);
-            }
+            GetWindowRect(target.parent, &mut pr)
+                .map_err(|e| format!("GetWindowRect(parent RTL): {e}"))?;
+            pt = client_pos_rtl(rect, pr);
         } else {
             let _ = ScreenToClient(target.parent, &mut pt);
         }
@@ -257,16 +264,42 @@ pub fn attach(hwnd: HWND, target: &Target, rect: RECT) -> Result<(), String> {
             .map_err(|e| format!("SetWindowPos: {e}"))?;
         log(&format!(
             "Desktop attach: rect=({},{},{},{}) parent_rtl={} -> client=({},{}) {}x{}",
-            rect.left,
-            rect.top,
-            rect.right,
-            rect.bottom,
-            (parent_ex & WS_EX_LAYOUTRTL.0) != 0,
-            pt.x,
-            pt.y,
-            w,
-            h
+            rect.left, rect.top, rect.right, rect.bottom, parent_rtl, pt.x, pt.y, w, h
         ));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rtl_single_monitor() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let pt = client_pos_rtl(screen, screen);
+        assert_eq!((pt.x, pt.y), (0, 0));
+    }
+
+    #[test]
+    fn rtl_dual_monitor_left_secondary() {
+        let parent = RECT { left: -1920, top: 0, right: 1920, bottom: 1080 };
+        let primary = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let left_mon = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let p_pt = client_pos_rtl(primary, parent);
+        let l_pt = client_pos_rtl(left_mon, parent);
+        assert_eq!((p_pt.x, p_pt.y), (0, 0));
+        assert_eq!((l_pt.x, l_pt.y), (1920, 0));
+    }
+
+    #[test]
+    fn rtl_dual_monitor_right_secondary_and_vertical_offset() {
+        let parent = RECT { left: 0, top: -200, right: 3840, bottom: 1080 };
+        let primary = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let right_mon = RECT { left: 1920, top: -200, right: 3840, bottom: 880 };
+        let p_pt = client_pos_rtl(primary, parent);
+        let r_pt = client_pos_rtl(right_mon, parent);
+        assert_eq!((p_pt.x, p_pt.y), (1920, 200));
+        assert_eq!((r_pt.x, r_pt.y), (0, 0));
     }
 }
