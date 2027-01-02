@@ -26,12 +26,12 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 | Studio open - idle, empty library | **~70-71 MB** | ~107 MB | 26 MB dedicated + 9 MB shared |
 | Studio open - library with 80 videos | **~80 MB** | ~116 MB | 36 MB dedicated + 13 MB shared |
 | Studio open - Samples tab (59 samples) | **~85-88 MB** | ~127-132 MB | 30-37 MB dedicated + 9-13 MB shared |
-| UI closed - background player only, idle/paused | **under 5 MB** (~0.1-1.3 MB measured) | ~0.4-3.6 MB | - |
-| UI closed - background player playing 4K H.265 wallpaper | **~11.5 MB** | ~21 MB | ~80 MB dedicated + 9.5 MB shared |
+| UI closed - background player only, idle/paused | **typically ~1–3 MB** | ~2–5 MB | - |
+| UI closed - background player playing video / scene wallpaper | **typically ~3–6 MB** *(varies by scene, resolution & GPU driver)* | ~8–21 MB | varies by resolution & textures |
 | Studio closed | **0 MB** (process exits) | 0 MB | - |
 
 - **Why "commit" can look huge:** commit / private bytes (for example ~105-132 MB while Studio is open, or ~178-186 MB for the idle background player) is virtual memory Windows has reserved and promised, not physical RAM in use. Pages that are never touched are not loaded into RAM. The real usage is the Memory column above.
-- **Background engine with the UI off:** the player alone stays under 5 MB in Task Manager's Memory column when idle or paused (typically ~1-3 MB; ~0.1-1.3 MB private working set measured here), and uses about 11.5 MB while playing a 4K H.265 wallpaper - the rest is VRAM, not RAM.
+- **Background engine with the UI off:** most users see **~3–6 MB** in Task Manager's Memory column during playback (lower when idle/paused; heavier 4K/multi-monitor setups or certain GPU drivers can use more) — the rest is VRAM, not RAM. We do not claim a hard fixed ceiling across every machine.
 - **Studio stays idle at zero redraw cost:** the status watcher now wakes Studio and redraws only when the player state actually changes, instead of repainting once per second while idle. One short timed settle frame (~1.5 s after the first frame) lets the graphics driver release the startup buffers, so idle Studio settles to ~70-71 MB real RAM (~107 MB working set including shared DLLs, ~9 MB GPU shared) with no periodic CPU usage.
 - **Lighter Samples tab:** sample thumbnails and author avatars are fetched and decoded only for cards near the viewport. Sample thumbnails are bounded by a 16-entry texture LRU (compressed bytes stay cached for instant scroll-back); avatars are downscaled to at most 160x160 (GitHub identicons are 420x420) and kept in a separate 16-entry LRU. In a 59-sample test the Samples tab settles at ~85-88 MB real RAM (down from ~105 MB in 1.2.6) and ~30-37 MB GPU dedicated memory (down from ~62 MB), and stops redrawing once loaded.
 - **Lower Studio UI overhead:** the title-bar logo uses a 64x64 downsample instead of the 256x256 source, library card keys and tooltip lines are precomputed once, off-screen library and sample cards skip painting and hover work, the backdrop borrows its texture handle instead of cloning it every frame, and the profile view no longer clones profile data each frame.
@@ -83,7 +83,7 @@ Sky Wallpaper's background player is a minimal, purpose-built Win32 process buil
 |---|---|
 | Wallpaper Engine | ~20–60 MB |
 | Lively Wallpaper | ~150–330 MB |
-| **Sky Wallpaper** | **under 5 MB idle/paused (~0.1-3.6 MB); ~11.5 MB while playing 4K H.265 (VRAM not counted)** |
+| **Sky Wallpaper** | **typically ~3–6 MB during playback** *(lower when idle/paused; varies by scene, resolution & GPU driver)* |
 
 Notes on that table:
 - The Wallpaper Engine / Lively figures are commonly reported public numbers for those apps, not measured side-by-side on the identical machine in this repo — treat them as context for scale, not a controlled lab benchmark.

@@ -44,6 +44,12 @@ pub fn read_meta(path: &Path) -> Result<Meta, String> {
             let codec = if kind == Kind::V3Hevc { "H.265" } else { "H.264" };
             Ok(Meta { width: h.width, height: h.height, fps: h.fps(), duration: h.duration_secs(), codec })
         }
+        Kind::V4Rwps => {
+            let h = rwp_common::rwps::read_header(path)?;
+            let codec = if h.scene3d.is_some() { "RWPS3D" } else { "RWPS" };
+            let fps = if h.scene3d.is_some() { 60.0 } else { h.layer_count as f64 };
+            Ok(Meta { width: h.canvas_w, height: h.canvas_h, fps, duration: 0.0, codec })
+        }
     }
 }
 

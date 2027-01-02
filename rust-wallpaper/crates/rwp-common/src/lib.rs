@@ -6,7 +6,9 @@ pub mod hotkey;
 pub mod i18n;
 pub mod ipc;
 pub mod paths;
+pub mod rwps;
 pub mod settings;
+pub mod skyvm;
 pub mod v2;
 
 pub use format::{

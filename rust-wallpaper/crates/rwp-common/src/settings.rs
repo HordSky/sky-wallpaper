@@ -76,6 +76,18 @@ pub struct AppSettings {
     pub check_updates: bool,
     /// Phát cùng một hình nền đồng bộ trên tất cả các màn hình.
     pub sync_all_monitors: bool,
+    /// Màn hình hiển thị: `-1` = tất cả màn hình (mặc định), `0` = Display 1, `1` = Display 2, ...
+    #[serde(default = "default_target_display")]
+    pub target_display: i32,
+    /// Hướng video: `"auto"` / `"landscape"` / `"rot90"` / `"rot180"` / `"rot270"`.
+    #[serde(default = "default_video_orientation")]
+    pub video_orientation: String,
+    /// Tỷ lệ khung hình video: `"fill"` (cover) / `"fit"` (contain) / `"stretch"`.
+    #[serde(default = "default_video_fit")]
+    pub video_fit: String,
+    /// Hình nền riêng cho từng màn hình (`0` = Display 1, `1` = Display 2, ...). Rỗng = dùng chung `current_wallpaper`.
+    #[serde(default)]
+    pub display_wallpapers: std::collections::BTreeMap<u32, String>,
     /// Phím tắt chuyển sang hình nền kế tiếp trong thư viện (không cần mở Studio). Rỗng = tắt.
     pub hotkey_next: String,
     /// Phím tắt quay lại hình nền trước đó trong thư viện. Rỗng = tắt.
@@ -83,6 +95,18 @@ pub struct AppSettings {
     /// Màu nền và màu chữ của Studio.
     pub bg_color: [u8; 3],
     pub text_color: [u8; 3],
+    /// Thư mục Workshop Wallpaper Engine (`...\steamapps\workshop\content\431960`). Rỗng = tự dò.
+    pub we_dir: String,
+}
+
+fn default_target_display() -> i32 {
+    -1
+}
+fn default_video_orientation() -> String {
+    "auto".to_string()
+}
+fn default_video_fit() -> String {
+    "fill".to_string()
 }
 
 pub const DEFAULT_BG_COLOR: [u8; 3] = [13, 15, 22];
@@ -104,11 +128,16 @@ impl Default for AppSettings {
             custom_codec: CustomCodec::Auto,
             language: String::new(),
             check_updates: true,
-            sync_all_monitors: false,
+            sync_all_monitors: true,
+            target_display: -1,
+            video_orientation: "auto".to_string(),
+            video_fit: "fill".to_string(),
+            display_wallpapers: std::collections::BTreeMap::new(),
             hotkey_next: "Ctrl+Alt+Right".to_string(),
             hotkey_prev: "Ctrl+Alt+Left".to_string(),
             bg_color: DEFAULT_BG_COLOR,
             text_color: DEFAULT_TEXT_COLOR,
+            we_dir: String::new(),
         }
     }
 }
@@ -140,6 +169,15 @@ impl AppSettings {
     pub fn normalized(mut self) -> Self {
         if !matches!(self.fps, 15 | 30 | 60 | 120 | 240) {
             self.fps = 60;
+        }
+        if self.target_display < -1 {
+            self.target_display = -1;
+        }
+        if !matches!(self.video_orientation.as_str(), "auto" | "landscape" | "rot90" | "rot180" | "rot270") {
+            self.video_orientation = "auto".to_string();
+        }
+        if !matches!(self.video_fit.as_str(), "fill" | "fit" | "stretch") {
+            self.video_fit = "fill".to_string();
         }
         self.custom_width = norm_dim(self.custom_width, 1920);
         self.custom_height = norm_dim(self.custom_height, 1080);

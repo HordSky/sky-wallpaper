@@ -56,21 +56,23 @@ const SPS_AT: usize = 256;
 const PPS_AT: usize = 1280;
 const VPS_AT: usize = 2304;
 
-/// Loại file `.rwp` theo chữ ký và phiên bản.
+/// Loại file `.rwp`/`.rwps` theo chữ ký và phiên bản.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     V1Bc1,
     V2H264,
     V3Hevc,
+    V4Rwps,
 }
 
-/// Đọc chữ ký (và phiên bản với RWP2) để biết đây là v1 (BC1), v2 (H.264) hay v3 (HEVC).
+/// Đọc chữ ký (và phiên bản với RWP2) để biết đây là v1 (BC1), v2 (H.264), v3 (HEVC) hay v4 (.rwps scene).
 pub fn detect(path: &Path) -> Result<Kind, V2Error> {
     let mut f = File::open(path).map_err(|e| V2Error::Io(e.to_string()))?;
     let mut m = [0u8; 4];
     f.read_exact(&mut m).map_err(|_| V2Error::TooShort)?;
     match &m {
         b"RWP1" => Ok(Kind::V1Bc1),
+        b"RWPS" => Ok(Kind::V4Rwps),
         b"RWP2" => {
             let mut v = [0u8; 4];
             f.read_exact(&mut v).map_err(|_| V2Error::TooShort)?;

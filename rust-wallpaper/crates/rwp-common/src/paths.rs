@@ -41,7 +41,7 @@ pub fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
 }
 
-/// Liệt kê các file `.rwp` trong thư mục cache (không đệ quy), sắp theo tên.
+/// Liệt kê các file `.rwp` và `.rwps` trong thư mục cache (không đệ quy), sắp theo tên.
 pub fn list_rwp_files() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = match std::fs::read_dir(cache_dir()) {
         Ok(rd) => rd
@@ -49,7 +49,9 @@ pub fn list_rwp_files() -> Vec<PathBuf> {
             .map(|e| e.path())
             .filter(|p| {
                 p.is_file()
-                    && p.extension().map(|x| x.eq_ignore_ascii_case("rwp")).unwrap_or(false)
+                    && p.extension()
+                        .map(|x| x.eq_ignore_ascii_case("rwp") || x.eq_ignore_ascii_case("rwps"))
+                        .unwrap_or(false)
             })
             .collect(),
         Err(_) => Vec::new(),

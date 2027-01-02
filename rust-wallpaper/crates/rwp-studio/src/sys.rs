@@ -19,6 +19,263 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const WINDOW_TITLE: &str = "Sky Wallpaper";
+
+/// Thông tin màn hình kết nối (dùng cho nút chọn Display 1/2/3/…).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorInfo {
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+    pub is_mirrored: bool,
+    pub left: i32,
+    pub top: i32,
+    pub label: String,
+}
+
+#[derive(Clone, Copy)]
+struct LogicalMon {
+    width: u32,
+    height: u32,
+    is_primary: bool,
+    left: i32,
+    top: i32,
+}
+
+unsafe extern "system" fn enum_mon_cb(
+    hmon: windows::Win32::Graphics::Gdi::HMONITOR,
+    _hdc: windows::Win32::Graphics::Gdi::HDC,
+    _rect: *mut windows::Win32::Foundation::RECT,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
+    use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+    let out = &mut *(lparam.0 as *mut Vec<LogicalMon>);
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+        out.push(LogicalMon {
+            width: (mi.rcMonitor.right - mi.rcMonitor.left).max(1) as u32,
+            height: (mi.rcMonitor.bottom - mi.rcMonitor.top).max(1) as u32,
+            is_primary: (mi.dwFlags & MONITORINFOF_PRIMARY) != 0,
+            left: mi.rcMonitor.left,
+            top: mi.rcMonitor.top,
+        });
+    }
+    windows::core::BOOL(1)
+}
+
+/// Gọi trực tiếp Windows `QueryDisplayConfig` để lấy tên thật của mọi màn hình (SAMSUNG, DELL, LG, ...).
+fn query_friendly_monitor_names() -> Vec<(String, bool)> {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Luid {
+        low_part: u32,
+        high_part: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct PathSourceInfo {
+        adapter_id: Luid,
+        id: u32,
+        mode_info_idx: u32,
+        status_flags: u32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct PathTargetInfo {
+        adapter_id: Luid,
+        id: u32,
+        mode_info_idx: u32,
+        output_technology: u32,
+        rotation: u32,
+        scaling: u32,
+        refresh_num: u32,
+        refresh_den: u32,
+        scan_line_ordering: u32,
+        target_available: i32,
+        status_flags: u32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct PathInfo {
+        source_info: PathSourceInfo,
+        target_info: PathTargetInfo,
+        flags: u32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct ModeInfo {
+        _raw: [u8; 64],
+    }
+    impl Default for ModeInfo {
+        fn default() -> Self {
+            Self { _raw: [0; 64] }
+        }
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct DeviceInfoHeader {
+        info_type: i32,
+        size: u32,
+        adapter_id: Luid,
+        id: u32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct TargetDeviceName {
+        header: DeviceInfoHeader,
+        flags: u32,
+        output_technology: u32,
+        edid_manufacture_id: u16,
+        edid_product_code_id: u16,
+        connector_instance: u32,
+        friendly_name: [u16; 64],
+        device_path: [u16; 128],
+    }
+    impl Default for TargetDeviceName {
+        fn default() -> Self {
+            Self {
+                header: DeviceInfoHeader::default(),
+                flags: 0,
+                output_technology: 0,
+                edid_manufacture_id: 0,
+                edid_product_code_id: 0,
+                connector_instance: 0,
+                friendly_name: [0; 64],
+                device_path: [0; 128],
+            }
+        }
+    }
+
+    extern "system" {
+        fn GetDisplayConfigBufferSizes(flags: u32, num_path: *mut u32, num_mode: *mut u32) -> i32;
+        fn QueryDisplayConfig(
+            flags: u32,
+            num_path: *mut u32,
+            paths: *mut PathInfo,
+            num_mode: *mut u32,
+            modes: *mut ModeInfo,
+            topo: *mut std::ffi::c_void,
+        ) -> i32;
+        fn DisplayConfigGetDeviceInfo(req: *mut TargetDeviceName) -> i32;
+    }
+
+    const QDC_ONLY_ACTIVE_PATHS: u32 = 2;
+    const GET_TARGET_NAME: i32 = 2;
+    const TECH_INTERNAL: u32 = 0x8000_0000;
+
+    let mut out = Vec::new();
+    unsafe {
+        let mut np = 0u32;
+        let mut nm = 0u32;
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) != 0 || np == 0 {
+            return out;
+        }
+        let mut paths = vec![PathInfo::default(); np as usize];
+        let mut modes = vec![ModeInfo::default(); nm.max(1) as usize];
+        if QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut np,
+            paths.as_mut_ptr(),
+            &mut nm,
+            modes.as_mut_ptr(),
+            std::ptr::null_mut(),
+        ) != 0
+        {
+            return out;
+        }
+        for p in paths.iter().take(np as usize) {
+            let mut req = TargetDeviceName::default();
+            req.header.info_type = GET_TARGET_NAME;
+            req.header.size = std::mem::size_of::<TargetDeviceName>() as u32;
+            req.header.adapter_id = p.target_info.adapter_id;
+            req.header.id = p.target_info.id;
+            let is_internal = p.target_info.output_technology == TECH_INTERNAL;
+            let mut name = String::new();
+            if DisplayConfigGetDeviceInfo(&mut req) == 0 {
+                let len = req
+                    .friendly_name
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(req.friendly_name.len());
+                name = String::from_utf16_lossy(&req.friendly_name[..len]).trim().to_string();
+            }
+            if name.is_empty() {
+                if is_internal {
+                    name = rwp_common::i18n::tr("Màn hình trong");
+                }
+            }
+            out.push((name, is_internal));
+        }
+    }
+    out
+}
+
+/// Liệt kê toàn bộ màn hình đang kết nối — kể cả khi Windows đang ở chế độ Nhân bản (Duplicate).
+pub fn list_monitors() -> Vec<MonitorInfo> {
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::Graphics::Gdi::EnumDisplayMonitors;
+
+    let mut logical: Vec<LogicalMon> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_mon_cb),
+            LPARAM(&mut logical as *mut _ as isize),
+        );
+    }
+    logical.sort_by_key(|m| (!m.is_primary, m.left, m.top));
+    if logical.is_empty() {
+        logical.push(LogicalMon {
+            width: 1920,
+            height: 1080,
+            is_primary: true,
+            left: 0,
+            top: 0,
+        });
+    }
+
+    let friendly = query_friendly_monitor_names();
+
+    if friendly.len() > logical.len() && logical.len() == 1 {
+        // Windows đang ở chế độ Nhân bản (Duplicate/Mirror): 1 desktop logic nhưng nhiều màn hình vật lý.
+        let lm = logical[0];
+        return friendly
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (label, is_internal))| MonitorInfo {
+                width: lm.width,
+                height: lm.height,
+                is_primary: is_internal || idx == 0,
+                is_mirrored: true,
+                left: lm.left,
+                top: lm.top,
+                label,
+            })
+            .collect();
+    }
+
+    let mut out = Vec::with_capacity(logical.len());
+    for (idx, lm) in logical.into_iter().enumerate() {
+        let label = friendly
+            .get(idx)
+            .map(|(n, _)| n.clone())
+            .unwrap_or_default();
+        out.push(MonitorInfo {
+            width: lm.width,
+            height: lm.height,
+            is_primary: lm.is_primary,
+            is_mirrored: false,
+            left: lm.left,
+            top: lm.top,
+            label,
+        });
+    }
+    out
+}
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("RustWallpaperPlayer");

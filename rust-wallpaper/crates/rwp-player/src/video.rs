@@ -433,13 +433,27 @@ impl VideoGfx {
     /// Chỉ giải mã một lần nên các màn hình luôn đồng bộ khung hình và tiết kiệm bộ nhớ.
     /// Phải gọi SAU khi đã giải mã khung đầu (đúng thứ tự đã kiểm chứng ở rwp-dxvatest).
     pub fn bind_many(&mut self, targets: &[(HWND, u32, u32)], vid_w: u32, vid_h: u32) -> Result<(), String> {
+        self.bind_many_opts(targets, vid_w, vid_h, "fill", "auto")
+    }
+
+    /// Gắn cùng một khung hình NV12 lên một hoặc nhiều màn hình kèm tùy chọn hướng & tỷ lệ.
+    pub fn bind_many_opts(
+        &mut self,
+        targets: &[(HWND, u32, u32)],
+        vid_w: u32,
+        vid_h: u32,
+        fit: &str,
+        orientation: &str,
+    ) -> Result<(), String> {
         if targets.is_empty() {
             return Err("không có màn hình nào để hiển thị".into());
         }
         self.swaps.clear();
+        // Chỉ dùng decode swapchain khi phủ kín & không xoay; các chế độ fit/stretch/xoay đi qua Video Processor phần cứng.
+        let need_vp = fit != "fill" || !matches!(orientation, "auto" | "landscape");
         // RWP_FORCE_VP=1: ép dùng đường dự phòng để thử nó trên máy vốn chạy được đường chính.
         let forced = std::env::var_os("RWP_FORCE_VP").is_some_and(|v| v == "1");
-        let skip = forced || DECODE_SWAPCHAIN_BROKEN.load(Ordering::Relaxed);
+        let skip = need_vp || forced || DECODE_SWAPCHAIN_BROKEN.load(Ordering::Relaxed);
         let mut swaps = Vec::with_capacity(targets.len());
         let (mut n_decode, mut n_blit) = (0usize, 0usize);
 
@@ -461,7 +475,7 @@ impl VideoGfx {
                 }
                 let sw = match bound {
                     Some(s) => s,
-                    None => match self.bind_blit(hwnd, win_w, win_h, vid_w, vid_h) {
+                    None => match self.bind_blit(hwnd, win_w, win_h, vid_w, vid_h, fit, orientation) {
                         Ok(s) => {
                             n_blit += 1;
                             s
@@ -529,7 +543,16 @@ impl VideoGfx {
         built
     }
 
-    unsafe fn bind_blit(&self, hwnd: HWND, win_w: u32, win_h: u32, vid_w: u32, vid_h: u32) -> Result<Swap, String> {
+    unsafe fn bind_blit(
+        &self,
+        hwnd: HWND,
+        win_w: u32,
+        win_h: u32,
+        vid_w: u32,
+        vid_h: u32,
+        fit: &str,
+        orientation: &str,
+    ) -> Result<Swap, String> {
         let dxgi: IDXGIDevice = self.device.cast().map_err(|e| format!("IDXGIDevice: {e}"))?;
         let adapter = dxgi.GetAdapter().map_err(|e| format!("GetAdapter: {e}"))?;
         let factory: IDXGIFactory2 = adapter.GetParent().map_err(|e| format!("IDXGIFactory2: {e}"))?;
@@ -593,13 +616,22 @@ impl VideoGfx {
             .map_err(|e| format!("CreateVideoProcessorOutputView: {e}"))?;
         let output = output.ok_or("không có output view")?;
 
-        let (l, t, r, b) = crate::view::cover_source_rect(vid_w, vid_h, win_w, win_h);
-        let src = RECT { left: l, top: t, right: r, bottom: b };
+        let ((sl, st, sr, sb), (dl, dt, dr, db)) =
+            crate::view::video_rects(vid_w, vid_h, win_w, win_h, fit, orientation);
+        let src = RECT { left: sl, top: st, right: sr, bottom: sb };
+        let dst = RECT { left: dl, top: dt, right: dr, bottom: db };
         let full = RECT { left: 0, top: 0, right: win_w as i32, bottom: win_h as i32 };
+        let rot = match orientation {
+            "rot90" => D3D11_VIDEO_PROCESSOR_ROTATION_90,
+            "rot180" => D3D11_VIDEO_PROCESSOR_ROTATION_180,
+            "rot270" => D3D11_VIDEO_PROCESSOR_ROTATION_270,
+            _ => D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY,
+        };
         vctx.VideoProcessorSetStreamFrameFormat(&vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
         vctx.VideoProcessorSetStreamAutoProcessingMode(&vp, 0, false);
+        vctx.VideoProcessorSetStreamRotation(&vp, 0, rot != D3D11_VIDEO_PROCESSOR_ROTATION_IDENTITY, rot);
         vctx.VideoProcessorSetStreamSourceRect(&vp, 0, true, Some(&src));
-        vctx.VideoProcessorSetStreamDestRect(&vp, 0, true, Some(&full));
+        vctx.VideoProcessorSetStreamDestRect(&vp, 0, true, Some(&dst));
         vctx.VideoProcessorSetOutputTargetRect(&vp, true, Some(&full));
         // Bit 2 = ma trận BT.709, bit 4..5 = dải danh định (1: 16..235, 2: 0..255).
         let input_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: (1 << 2) | (1 << 4) };
@@ -657,6 +689,16 @@ impl VideoGfx {
             let t1 = qpc_now();
             measure::record(call::PRESENT, stamp);
             Ok(FrameTiming { submit: 0, present: t1 - t0 })
+        }
+    }
+
+    /// Yêu cầu driver GPU nhả staging/temp buffer khỏi RAM chia sẻ ngay.
+    pub fn trim(&self) {
+        use windows::Win32::Graphics::Dxgi::IDXGIDevice3;
+        unsafe {
+            if let Ok(d) = self.device.cast::<IDXGIDevice3>() {
+                d.Trim();
+            }
         }
     }
 

@@ -458,6 +458,7 @@ impl Daemon {
                 Ok(())
             }
             Kind::V1Bc1 => Err("v1 BC1 wallpapers are not supported on Linux".into()),
+            Kind::V4Rwps => Err("RWPS scenes are currently supported on Windows only".into()),
         }
     }
 

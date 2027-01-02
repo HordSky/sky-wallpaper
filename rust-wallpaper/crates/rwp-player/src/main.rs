@@ -19,6 +19,8 @@ mod pacing;
 #[cfg(windows)]
 mod reader;
 #[cfg(windows)]
+mod scene;
+#[cfg(windows)]
 mod thread_cpu;
 #[cfg(windows)]
 mod tray;

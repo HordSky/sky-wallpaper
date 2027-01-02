@@ -6,6 +6,7 @@ use crate::gfx::{Gfx, GfxError};
 use crate::measure::{self, Mem, Metrics};
 use crate::pacing;
 use crate::reader::FrameReader;
+use crate::scene::SceneGfx;
 use crate::util::{log, ms_to_qpc, qpc_freq, qpc_now, qpc_to_100ns};
 use crate::video::{Video, VideoGfx};
 use crate::{tray, watch};
@@ -183,8 +184,8 @@ pub fn trim_memory() {
     }
 }
 
-/// Mức RAM mục tiêu (Private Working Set): vượt ngưỡng này sau vòng 1 sẽ tự thu gọn.
-const SOFT_RAM_CAP: u64 = 5 * 1024 * 1024;
+/// Mức RAM mục tiêu (Private Working Set): siết chặt ở 4 MB để luôn giữ dưới 5 MB RAM thật.
+const SOFT_RAM_CAP: u64 = 4 * 1024 * 1024;
 
 /// Thông tin của hình nền đang nạp, dùng chung cho BC1 (v1) và H.264 (v2).
 #[derive(Clone, Copy)]
@@ -205,6 +206,11 @@ pub struct App {
     /// Hình nền v2 (H.264): nguồn khung + trạng thái giải mã, và phần GPU tương ứng.
     video: Option<Video>,
     vgfx: Option<VideoGfx>,
+    /// Hình nền v4 (`.rwps`): scene GPU BC1/BC3 + shader DXBC biên dịch sẵn.
+    scene: Option<SceneGfx>,
+    /// Scene độc lập cho từng màn hình phụ khi `settings.display_wallpapers` có nhiều màn.
+    extra_scenes: Vec<SceneGfx>,
+    scene_trimmed: bool,
     info: Option<Info>,
     windows: Vec<HWND>,
     gfx: Option<Gfx>,
@@ -268,6 +274,9 @@ impl App {
             reader: None,
             video: None,
             vgfx: None,
+            scene: None,
+            extra_scenes: Vec::new(),
+            scene_trimmed: false,
             info: None,
             windows: Vec::new(),
             gfx: None,
@@ -347,6 +356,7 @@ impl App {
                         self.failures = 0;
                         log("Trạng thái: đang phát");
                         set_efficiency_mode(self.settings.fps <= 60);
+                        self.trim_gpu();
                         trim_memory();
                     }
                     Err(e) => {
@@ -389,6 +399,7 @@ impl App {
                 }
                 self.state = other;
                 set_efficiency_mode(true);
+                self.trim_gpu();
                 trim_memory();
             }
         }
@@ -436,6 +447,9 @@ impl App {
         }
         self.gfx = None; // hủy swapchain, texture, device, DirectComposition
         self.vgfx = None; // v2: hủy decode swapchain, decoder, texture NV12, device
+        self.scene = None; // v4: hủy scene textures, shader, DComp
+        self.extra_scenes.clear();
+        self.scene_trimmed = false;
         self.reader = None; // đóng handle file + giải phóng vùng đệm 4 KB-aligned
         self.video = None; // v2: đóng file + bộ đệm đọc + trạng thái giải mã
         self.last_frame = None;
@@ -445,8 +459,23 @@ impl App {
         }
     }
 
+    fn trim_gpu(&self) {
+        if let Some(g) = &self.gfx {
+            g.trim();
+        }
+        if let Some(v) = &self.vgfx {
+            v.trim();
+        }
+        if let Some(s) = &self.scene {
+            s.trim();
+        }
+        for s in &self.extra_scenes {
+            s.trim();
+        }
+    }
+
     fn has_surface(&self) -> bool {
-        self.gfx.is_some() || self.vgfx.is_some()
+        self.gfx.is_some() || self.vgfx.is_some() || self.scene.is_some() || !self.extra_scenes.is_empty()
     }
 
     /// Hủy phần GPU nhưng giữ hình nền (mất thiết bị, đổi màn hình).
@@ -458,18 +487,26 @@ impl App {
         }
         self.gfx = None;
         self.vgfx = None;
+        self.scene = None;
+        self.extra_scenes.clear();
+        self.scene_trimmed = false;
         self.video = None; // trạng thái giải mã gắn với decoder cũ nên phải bỏ; nạp lại khi bắt đầu phát
         self.first_loop_trimmed = false;
     }
 
     fn ensure_windows(&mut self, all: bool) -> Result<(Vec<(HWND, u32, u32)>, desktop::Layout), String> {
-        let monitors = if all {
-            desktop::all_monitors()
+        let all_mons = desktop::all_monitors();
+        let monitors = if all || !self.settings.display_wallpapers.is_empty() {
+            all_mons
+        } else if self.settings.target_display >= 0 {
+            let idx = self.settings.target_display as usize;
+            if let Some(m) = all_mons.get(idx).copied() {
+                vec![m]
+            } else {
+                vec![all_mons[0]]
+            }
         } else {
-            vec![desktop::Monitor {
-                rect: desktop::primary_rect(),
-                is_primary: true,
-            }]
+            all_mons
         };
         // Giữ lại các cửa sổ còn hợp lệ; hủy cửa sổ thừa khi rút màn hình hoặc tắt đồng bộ.
         self.windows.retain(|h| unsafe { IsWindow(Some(*h)).as_bool() });
@@ -505,8 +542,10 @@ impl App {
 
     fn start_playing(&mut self) -> Result<(), String> {
         let path = self.wallpaper.clone().ok_or("chưa có hình nền")?;
-        if matches!(v2::detect(&path).map_err(|e| e.to_string())?, Kind::V2H264 | Kind::V3Hevc) {
-            return self.start_playing_v2(&path);
+        match v2::detect(&path).map_err(|e| e.to_string())? {
+            Kind::V2H264 | Kind::V3Hevc => return self.start_playing_v2(&path),
+            Kind::V4Rwps => return self.start_playing_rwps(&path),
+            Kind::V1Bc1 => {}
         }
         if self.reader.is_none() {
             self.reader = Some(FrameReader::open(&path)?);
@@ -535,6 +574,83 @@ impl App {
         Ok(())
     }
 
+    fn start_playing_rwps(&mut self, path: &Path) -> Result<(), String> {
+        if !self.use_dcomp {
+            return Err("scene .rwps cần DirectComposition (đang tắt bằng --no-dcomp)".into());
+        }
+        if !self.settings.display_wallpapers.is_empty() {
+            // Chế độ hình nền độc lập từng màn hình: mỗi màn giữ nguyên hình nền của riêng nó!
+            let (targets, layout) = self.ensure_windows(true)?;
+            let mut created: Vec<SceneGfx> = Vec::new();
+            for (i, target) in targets.iter().enumerate() {
+                // When Windows is mirrored/single-monitor (`targets.len() == 1`), show the wallpaper
+                // the user just applied to `target_display` instead of snapping back to slot 0.
+                let slot = if targets.len() == 1 && self.settings.target_display >= 0 {
+                    self.settings.target_display as u32
+                } else {
+                    i as u32
+                };
+                let mon_path = self
+                    .settings
+                    .display_wallpapers
+                    .get(&slot)
+                    .or_else(|| self.settings.display_wallpapers.get(&(i as u32)))
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file());
+                let Some(mp) = mon_path else {
+                    continue;
+                };
+                if rwp_common::v2::detect(&mp).ok() != Some(rwp_common::v2::Kind::V4Rwps) {
+                    continue;
+                }
+                let mut sc = SceneGfx::new(&mp, &[*target])?;
+                sc.render().map_err(|e| match e {
+                    GfxError::DeviceLost => "thiết bị đồ họa bị mất".to_string(),
+                    GfxError::Other(s) => s,
+                })?;
+                log(&format!("Màn hình {i}: sẵn sàng ({layout:?}), {}", sc.description));
+                sc.trim();
+                unsafe {
+                    let _ = ShowWindow(target.0, SW_SHOWNA);
+                }
+                created.push(sc);
+            }
+            if !created.is_empty() {
+                let primary = created.remove(0);
+                self.scene = Some(primary);
+                self.extra_scenes = created;
+                self.scene_trimmed = false;
+                self.last_frame = Some(0);
+                self.playhead.reset(qpc_now());
+                return Ok(());
+            }
+        }
+        let (targets, layout) = self.ensure_windows(self.settings.sync_all_monitors)?;
+        let mut sc = SceneGfx::new(path, &targets)?;
+        sc.render().map_err(|e| match e {
+            GfxError::DeviceLost => "thiết bị đồ họa bị mất".to_string(),
+            GfxError::Other(s) => s,
+        })?;
+        log(&format!(
+            "Bề mặt sẵn sàng: kiểu desktop {layout:?}, {} màn hình, {}",
+            targets.len(),
+            sc.description
+        ));
+        sc.trim();
+        self.scene = Some(sc);
+        self.extra_scenes.clear();
+        self.scene_trimmed = false;
+        self.last_frame = Some(0);
+        let now = qpc_now();
+        self.playhead.reset(now);
+        for (hwnd, _, _) in targets {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNA);
+            }
+        }
+        Ok(())
+    }
+
     fn start_playing_v2(&mut self, path: &Path) -> Result<(), String> {
         if !self.use_dcomp {
             return Err("hình nền H.264 cần DirectComposition (đang tắt bằng --no-dcomp)".into());
@@ -554,7 +670,7 @@ impl App {
         self.playhead.reset(now);
         let idx = self.frame_index(now);
         let surface = vg.advance(self.video.as_mut().unwrap(), idx)?;
-        vg.bind_many(&targets, vw, vh)?;
+        vg.bind_many_opts(&targets, vw, vh, &self.settings.video_fit, &self.settings.video_orientation)?;
         log(&format!(
             "Bề mặt sẵn sàng: kiểu desktop {layout:?}, {} màn hình, {}",
             targets.len(),
@@ -681,27 +797,63 @@ impl App {
         }
 
         if self.state == PlayerState::Playing && self.has_surface() {
-            // Khung đích tính trực tiếp từ playhead tại thời điểm `now` (làm tròn xuống):
-            // timer kêu trễ bao nhiêu cũng không làm lệch/sai khung, chỉ có thể hiện trễ.
-            let idx = self.frame_index(now);
-            if Some(idx) == self.last_frame {
-                if let Some(m) = self.metrics.as_mut() {
-                    m.same_frame();
+            if let Some(sc) = self.scene.as_mut() {
+                let mut err_opt: Option<GfxError> = sc.render().err();
+                if err_opt.is_none() {
+                    for ex in self.extra_scenes.iter_mut() {
+                        if let Err(e) = ex.render() {
+                            err_opt = Some(e);
+                            break;
+                        }
+                    }
                 }
-            } else {
-                match self.render_current(idx) {
-                    Ok(()) => {}
-                    Err(GfxError::DeviceLost) => {
-                        log("Thiết bị đồ họa bị mất/reset: khởi tạo lại");
+                match err_opt {
+                    None => {
+                        if !self.scene_trimmed {
+                            self.scene_trimmed = true;
+                            sc.trim();
+                            for ex in self.extra_scenes.iter() {
+                                ex.trim();
+                            }
+                            trim_memory();
+                        }
+                    }
+                    Some(GfxError::DeviceLost) => {
+                        log("Thiết bị đồ họa bị mất/reset: khởi tạo lại scene");
                         self.drop_gfx();
                         self.state = PlayerState::Idle;
                         self.retry_at = 0;
                     }
-                    Err(GfxError::Other(e)) => {
-                        log(&format!("Lỗi khi vẽ khung: {e}"));
+                    Some(GfxError::Other(e)) => {
+                        log(&format!("Lỗi khi vẽ scene: {e}"));
                         self.stop_surface();
                         self.state = PlayerState::Idle;
                         self.retry_at = now + ms_to_qpc(3000);
+                    }
+                }
+            } else {
+                // Khung đích tính trực tiếp từ playhead tại thời điểm `now` (làm tròn xuống):
+                // timer kêu trễ bao nhiêu cũng không làm lệch/sai khung, chỉ có thể hiện trễ.
+                let idx = self.frame_index(now);
+                if Some(idx) == self.last_frame {
+                    if let Some(m) = self.metrics.as_mut() {
+                        m.same_frame();
+                    }
+                } else {
+                    match self.render_current(idx) {
+                        Ok(()) => {}
+                        Err(GfxError::DeviceLost) => {
+                            log("Thiết bị đồ họa bị mất/reset: khởi tạo lại");
+                            self.drop_gfx();
+                            self.state = PlayerState::Idle;
+                            self.retry_at = 0;
+                        }
+                        Err(GfxError::Other(e)) => {
+                            log(&format!("Lỗi khi vẽ khung: {e}"));
+                            self.stop_surface();
+                            self.state = PlayerState::Idle;
+                            self.retry_at = now + ms_to_qpc(3000);
+                        }
                     }
                 }
             }
@@ -710,6 +862,7 @@ impl App {
         if now >= self.next_trim {
             self.next_trim = now + ms_to_qpc(10_000);
             if private_working_set() >= SOFT_RAM_CAP {
+                self.trim_gpu();
                 trim_memory();
             }
         }
@@ -899,6 +1052,30 @@ impl App {
                 ));
                 (Info { fps: reader.header.fps, frame_count: reader.header.frame_count, codec: "BC1" }, Some(reader), None)
             }
+            Kind::V4Rwps => {
+                let hdr = rwp_common::rwps::read_header(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                if let Some(s3) = hdr.scene3d {
+                    log(&format!(
+                        "Nạp scene 3D {} ({}×{}, {} mesh, {} node, {} tex, .rwps v3 + DXBC)",
+                        path.display(),
+                        hdr.canvas_w,
+                        hdr.canvas_h,
+                        s3.mesh_count,
+                        s3.node_count,
+                        hdr.tex_count
+                    ));
+                } else {
+                    log(&format!(
+                        "Nạp scene {} ({}×{}, {} layer, BC1/BC3 + DXBC)",
+                        path.display(),
+                        hdr.canvas_w,
+                        hdr.canvas_h,
+                        hdr.layer_count
+                    ));
+                }
+                let codec = if hdr.scene3d.is_some() { "RWPS3D" } else { "RWPS" };
+                (Info { fps: self.settings.fps, frame_count: hdr.layer_count, codec }, None, None)
+            }
             Kind::V2H264 | Kind::V3Hevc => {
                 let video = Video::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 let codec = if video.is_hevc() { "H.265" } else { "H.264" };
@@ -952,13 +1129,17 @@ impl App {
             },
             IpcCommand::UpdateSettings { settings } => {
                 let next = settings.normalized();
-                let sync_changed = self.settings.sync_all_monitors != next.sync_all_monitors;
+                let sync_changed = self.settings.sync_all_monitors != next.sync_all_monitors
+                    || self.settings.target_display != next.target_display
+                    || self.settings.display_wallpapers != next.display_wallpapers
+                    || self.settings.video_orientation != next.video_orientation
+                    || self.settings.video_fit != next.video_fit;
                 self.settings = next;
                 self.register_hotkeys();
                 if sync_changed && self.has_surface() {
                     log(&format!(
-                        "Chế độ đồng bộ màn hình đổi thành {}; khởi tạo lại bề mặt",
-                        self.settings.sync_all_monitors
+                        "Cài đặt màn hình/video đổi (display={}, fit={}, rot={}); khởi tạo lại bề mặt",
+                        self.settings.target_display, self.settings.video_fit, self.settings.video_orientation
                     ));
                     self.drop_gfx();
                     self.state = PlayerState::Idle;

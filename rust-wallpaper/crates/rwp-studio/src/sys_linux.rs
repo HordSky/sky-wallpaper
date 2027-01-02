@@ -6,6 +6,67 @@ use std::process::{Command, Stdio};
 
 pub const WINDOW_TITLE: &str = "Sky Wallpaper";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorInfo {
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+    pub is_mirrored: bool,
+    pub left: i32,
+    pub top: i32,
+    pub label: String,
+}
+
+pub fn list_monitors() -> Vec<MonitorInfo> {
+    let mut out = Vec::new();
+    if let Ok(output) = Command::new("xrandr").arg("--query").output() {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            for line in text.lines() {
+                if !line.contains(" connected ") {
+                    continue;
+                }
+                let mut parts = line.split_whitespace();
+                let name = parts.next().unwrap_or("Display").to_string();
+                let is_primary = line.contains(" primary ");
+                for tok in parts {
+                    if let Some((wh, pos)) = tok.split_once('+') {
+                        if let Some((ws, hs)) = wh.split_once('x') {
+                            if let (Ok(width), Ok(height)) = (ws.parse::<u32>(), hs.parse::<u32>()) {
+                                let mut coords = pos.split('+');
+                                let left = coords.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                                let top = coords.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                                out.push(MonitorInfo {
+                                    width,
+                                    height,
+                                    is_primary,
+                                    is_mirrored: false,
+                                    left,
+                                    top,
+                                    label: name,
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push(MonitorInfo {
+            width: 1920,
+            height: 1080,
+            is_primary: true,
+            is_mirrored: false,
+            left: 0,
+            top: 0,
+            label: "Display 1".into(),
+        });
+    }
+    out
+}
+
 pub fn acquire_single_instance() -> bool {
     true
 }

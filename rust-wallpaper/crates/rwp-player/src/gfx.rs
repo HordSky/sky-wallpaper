@@ -337,6 +337,16 @@ impl Gfx {
         }
     }
 
+    /// Yêu cầu driver GPU nhả staging/temp buffer khỏi RAM chia sẻ ngay.
+    pub fn trim(&self) {
+        use windows::Win32::Graphics::Dxgi::IDXGIDevice3;
+        unsafe {
+            if let Ok(d) = self._device.cast::<IDXGIDevice3>() {
+                d.Trim();
+            }
+        }
+    }
+
     /// Bộ nhớ đồ họa mà TIẾN TRÌNH NÀY đang dùng theo DXGI: (local, non-local) tính bằng byte.
     /// Chỉ để đối chiếu với cột "Dedicated/Shared GPU memory" của Task Manager.
     pub fn video_memory(&self) -> Option<(u64, u64)> {
