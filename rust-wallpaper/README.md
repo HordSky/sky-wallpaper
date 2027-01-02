@@ -1,9 +1,10 @@
 ﻿# Sky Wallpaper
 
-A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as your desktop background using the GPU video decoder, with memory usage far below other live-wallpaper apps — typically a few megabytes, not hundreds.
+A lightweight live wallpaper engine for Windows and Linux. Sky Wallpaper plays video and interactive 2D/3D scene wallpapers on your desktop using native GPU APIs, with memory usage far below typical Electron/browser-based wallpaper apps — typically **~3–6 MB** RAM during background playback (lower when idle/paused; varies by scene, resolution, and GPU driver).
 
 ## Table of contents
 
+- [What's new in 1.3.0](#whats-new-in-130)
 - [What's new in 1.2.7](#whats-new-in-127)
 - [Why Sky Wallpaper](#why-sky-wallpaper)
 - [Features](#features)
@@ -16,6 +17,16 @@ A lightweight live wallpaper engine for Windows. Sky Wallpaper plays a video as 
 - [FAQ](#faq)
 - [Status / roadmap](#status--roadmap)
 - [License](#license)
+
+## What's new in 1.3.0
+
+- **Wallpaper Engine `.pkg` Import (Card Grid):** Browse Workshop `scene.pkg` packages in a responsive card grid with rounded 16:9 preview images, titles, hover details, resolution/size tags, and `Imported` badges.
+- **2D & 3D Scene Engine (`.rwps` v2 / v3):** Native Direct3D 11 rendering with precompiled DXBC shaders, Fresnel atmospheric glow, icy ring forward scatter, breeze sway, water shimmer, cursor-reactive trails, and SkyVM bytecode support.
+- **Multi-Monitor & Orientation Controls:** Independent wallpapers per monitor (`Display 1 / 2 / 3+`) with friendly Windows monitor names, per-monitor cursor scoping, `Extend Displays` shortcut, video rotation (`Auto` / `0°` / `90°` / `180°` / `270°`), and scaling (`Cover` / `Fit` / `Stretch`).
+- **Full 15-Language Sync & Font Fallbacks:** Complete translations across all 15 supported languages (`i18n.tsv` — 187 validated entries) including the entire `WE .pkg` tab and bottom quick bar, plus Windows fallback fonts (`Segoe UI`, `Microsoft YaHei`, `Yu Gothic`, `Malgun Gothic`, `Nirmala UI`, `Tahoma`) so CJK, Vietnamese, Spanish, Arabic, Hindi, and Cyrillic titles render cleanly.
+- **Linux Parity:** Updated Linux monitor enumeration (`xrandr` with safe Wayland fallback) and verified `Ubuntu 22.04` AppImage (`SkyWallpaper-1.3.0-x86_64.AppImage`, `glibc 2.35`).
+- **Honest Memory Usage:** Background player typically uses **~3–6 MB** real RAM (Task Manager Memory column) during playback — lower when idle/paused, and higher on heavier 4K / multi-monitor setups or certain GPU drivers. VRAM is counted separately.
+- **Version metadata:** updated workspace version to `1.3.0` (`SkyWallpaper-1.3.0-setup.exe` & `SkyWallpaper-1.3.0-x86_64.AppImage`).
 
 ## What's new in 1.2.7
 
