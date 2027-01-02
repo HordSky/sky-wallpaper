@@ -203,7 +203,7 @@ pub fn create_window(width: i32, height: i32) -> Result<HWND, String> {
     unsafe {
         let hinst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
         CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOINHERITLAYOUT,
             WALLPAPER_CLASS,
             w!("Rust Wallpaper"),
             WS_POPUP,
@@ -227,9 +227,26 @@ pub fn attach(hwnd: HWND, target: &Target, rect: RECT) -> Result<(), String> {
         let style = (WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN).0 as isize;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
-        let mut pt = POINT { x: rect.left, y: rect.top };
-        let _ = ScreenToClient(target.parent, &mut pt);
+        // Ngăn cửa sổ con kế thừa RTL (WS_EX_LAYOUTRTL) trên Windows tiếng Ả Rập / Do Thái.
+        let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        ex |= WS_EX_NOINHERITLAYOUT.0;
+        ex &= !WS_EX_LAYOUTRTL.0;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
+
+        let parent_ex = GetWindowLongPtrW(target.parent, GWL_EXSTYLE) as u32;
         let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
+        let mut pt = POINT { x: rect.left, y: rect.top };
+        if (parent_ex & WS_EX_LAYOUTRTL.0) != 0 {
+            let mut pr = RECT::default();
+            if GetWindowRect(target.parent, &mut pr).is_ok() {
+                pt.x = pr.right - rect.right;
+                pt.y = rect.top - pr.top;
+            } else {
+                let _ = ScreenToClient(target.parent, &mut pt);
+            }
+        } else {
+            let _ = ScreenToClient(target.parent, &mut pt);
+        }
 
         // Ngay dưới SHELLDLL_DefView (nếu cùng cha) để icon luôn nằm trên nền động.
         let after = match target.defview {
@@ -238,6 +255,18 @@ pub fn attach(hwnd: HWND, target: &Target, rect: RECT) -> Result<(), String> {
         };
         SetWindowPos(hwnd, after, pt.x, pt.y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED)
             .map_err(|e| format!("SetWindowPos: {e}"))?;
+        log(&format!(
+            "Desktop attach: rect=({},{},{},{}) parent_rtl={} -> client=({},{}) {}x{}",
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            (parent_ex & WS_EX_LAYOUTRTL.0) != 0,
+            pt.x,
+            pt.y,
+            w,
+            h
+        ));
         Ok(())
     }
 }
