@@ -280,6 +280,6 @@ mod tests {
         assert_eq!(s.convert_preset, ResolutionPreset::P1080);
         assert_eq!(s.custom_codec, CustomCodec::Auto);
         assert!(!s.custom_native);
-        assert!(!s.sync_all_monitors);
+        assert!(s.sync_all_monitors);
     }
 }
